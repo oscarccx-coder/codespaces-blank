@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from memory import MemoryStore
 from ollama_client import OllamaClient
+from apollo_gateway_page import GatewayPage
 from workers import ChatTask, ModuleRepairTask, ModuleActionTask
 from module_manager import ModuleManager
 from module_repair_engine import ModuleRepairEngine
@@ -1114,10 +1115,11 @@ class ApolloWindow(QMainWindow):
         self.pages["System"] = self._build_system()
         self.pages["Memory"] = self._build_memory()
         self.pages["Settings"] = self._build_settings()
+        self.pages["Gateway"] = GatewayPage(BASE_DIR, APOLLO_CONFIG.load)
 
         for name in [
             "Hub", "Chat", "Medical", "Train", "Web",
-            "Coding", "Modules", "System", "Memory", "Settings"
+            "Coding", "Modules", "System", "Memory", "Settings", "Gateway"
         ]:
             self.stack.addWidget(self.pages[name])
 
@@ -1147,16 +1149,16 @@ class ApolloWindow(QMainWindow):
             "Hub": "Home", "Chat": "Chat", "Medical": "Medical",
             "Train": "Train", "Web": "Web", "Coding": "Workshop",
             "Modules": "Modules", "System": "System", "Memory": "Memory",
-            "Settings": "Settings",
+            "Settings": "Settings", "Gateway": "Intelligence Gateway",
         }
         self.sidebar_icons = {
             "Hub": "⌂", "Chat": "▣", "Medical": "✚", "Train": "◈",
             "Web": "◎", "Coding": "</>", "Modules": "◇", "System": "▤",
-            "Memory": "◉", "Settings": "⚙",
+            "Memory": "◉", "Settings": "⚙", "Gateway": "↔",
         }
         self.nav_buttons = {}
         for name in ("Hub", "Chat", "Medical", "Train", "Web",
-                     "Coding", "Modules", "System", "Memory", "Settings"):
+                     "Coding", "Modules", "System", "Memory", "Settings", "Gateway"):
             b = QPushButton()
             b.setObjectName("nav")
             b.setCheckable(True)
@@ -6320,6 +6322,9 @@ class ApolloWindow(QMainWindow):
         open_setup = QPushButton("Open Setup & Recovery")
         open_setup.clicked.connect(self.open_setup_centre)
         setup_layout.addWidget(open_setup)
+        open_gateway = QPushButton("Intelligence Gateway setup and diagnostics")
+        open_gateway.clicked.connect(lambda: self.switch_page("Gateway"))
+        setup_layout.addWidget(open_gateway)
         setup_layout.addStretch()
         self.settings_tabs.addTab(self.settings_setup_tab, "Setup & Recovery")
 
@@ -6749,6 +6754,12 @@ class ApolloWindow(QMainWindow):
         self.hub_learning.setText(f"{learned} learned items")
 
     def closeEvent(self, event):
+        gateway = getattr(self, "pages", {}).get("Gateway")
+        if gateway is not None and gateway.thread is not None:
+            gateway.cancel()
+            self.statusBar().showMessage("Gateway is stopping; close again when the request finishes.", 6000)
+            event.ignore()
+            return
         if hasattr(self, "chat_workspace") and not self.chat_workspace.prepare_close():
             event.ignore()
             return
