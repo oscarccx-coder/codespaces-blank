@@ -165,7 +165,8 @@ class GatewayPage(QWidget):
         self.worker = _Worker(call)
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
-        self.worker.done.connect(finish)
+        self.finish_callback = finish
+        self.worker.done.connect(self._deliver)
         self.worker.failed.connect(self.status.setText)
         self.worker.done.connect(self.thread.quit)
         self.worker.failed.connect(self.thread.quit)
@@ -176,6 +177,10 @@ class GatewayPage(QWidget):
         self.stop.setEnabled(True)
         self.status.setText("Request running...")
         self.thread.start()
+
+    @Slot(object)
+    def _deliver(self, result):
+        self.finish_callback(result)
 
     @Slot()
     def _finished(self):
