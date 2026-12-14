@@ -94,8 +94,8 @@ class Route:
                 and self.quota_remaining is not None and self.quota_remaining > 0
                 and category in self.categories and 0 < size <= self.context_chars
                 and bool(MODEL_ID.fullmatch(self.model))
-                and self.model != "fusion" and self.model != "auto"
-                and not self.model.startswith("auto:"))
+                and self.model.lower() != "fusion" and self.model.lower() != "auto"
+                and not self.model.lower().startswith("auto:"))
 
 
 @dataclass(frozen=True)
@@ -136,7 +136,7 @@ class OpenAITransport:
                 self.conn.close()
 
     def events(self, path, payload=None, stream=False):
-        if path not in ("/models", "/models?execution_status=ready", "/usage", "/chat/completions"):
+        if path not in ("/models", "/models?available=true", "/usage", "/chat/completions"):
             raise GatewayError("Unsupported gateway endpoint.")
         cls = http.client.HTTPSConnection if self.parts.scheme == "https" else http.client.HTTPConnection
         conn = cls(self.parts.hostname, self.parts.port, timeout=self.timeout)
@@ -193,7 +193,7 @@ class OpenAITransport:
                 self.conn = None
 
     def discover(self, ready=False):
-        data = next(self.events("/models?execution_status=ready" if ready else "/models"))
+        data = next(self.events("/models?available=true" if ready else "/models"))
         return [dict(id=x["id"], execution_status=x.get("execution_status", "unknown"))
                 for x in data.get("data", []) if isinstance(x, dict)
                 and isinstance(x.get("id"), str) and MODEL_ID.fullmatch(x["id"])]
@@ -243,6 +243,10 @@ class Ledger:
             success, delay = db.execute("SELECT avg(ok),avg(latency) FROM attempts WHERE route=? AND category=?",
                                         (route_id, category)).fetchone()
         return (0.5 if success is None else success, -(delay or 0))
+
+    def history(self, limit=100):
+        with sqlite3.connect(self.path) as db:
+            return db.execute("SELECT category,started,ok,latency,tokens FROM attempts ORDER BY id DESC LIMIT ?", (max(1,min(500,int(limit))),)).fetchall()
 
     def summary(self):
         with sqlite3.connect(self.path) as db:
@@ -315,6 +319,8 @@ class IntelligenceGateway:
             raise GatewayError("Invalid specialist job.")
         if not isinstance(job.text, str) or not job.text.strip() or len(job.text) > 24000:
             raise GatewayError("Invalid specialist prompt.")
+        if self.stopped.is_set():
+            raise GatewayError("Cancelled.")
         candidates = self._candidates(job)
         if not candidates:
             return self._local(job)
@@ -328,6 +334,10 @@ class IntelligenceGateway:
 
     def collaborate(self, job):
         """Two independent drafts at most; local synthesis, not factual verification."""
+        if not isinstance(job, PublicJob) or not isinstance(job.text, str) or not job.text.strip() or len(job.text) > 24000 or job.category not in CATEGORIES:
+            raise GatewayError("Invalid specialist job.")
+        if self.stopped.is_set():
+            raise GatewayError("Cancelled.")
         if self.mode != Mode.DEEP:
             return self.consult(job)
         drafts = []
