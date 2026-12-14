@@ -1,0 +1,27 @@
+name: Intelligence Gateway tests
+on:
+  pull_request:
+    paths:
+      - 'apollo_ui/apollo_intelligence_gateway.py'
+      - 'apollo_ui/apollo_gateway_page.py'
+      - 'apollo_ui/tests/test_intelligence_gateway.py'
+      - 'apollo_ui/main.py'
+      - 'apollo_ui/apollo_sidebar.py'
+      - '.github/workflows/intelligence-gateway-tests.yml'
+  push:
+    branches: [feature/intelligence-gateway-freellmapi]
+permissions:
+  contents: read
+jobs:
+  mocked-gateway:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apollo_ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m py_compile apollo_intelligence_gateway.py apollo_gateway_page.py main.py apollo_sidebar.py
+      - run: python -m unittest tests.test_intelligence_gateway tests.test_sidebar_layout

@@ -9,7 +9,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-CORE_ITEMS = ("Chat", "Medical", "Train", "Web", "Coding", "Modules", "System", "Memory")
+CORE_ITEMS = ("Chat", "Medical", "Train", "Web", "Coding", "Modules", "System", "Memory", "Gateway")
 FIXED_ITEMS = ("Hub", "Settings")
 DEFAULT_WIDTH = 220
 _MODULE_KEY = re.compile(r"^module::[a-zA-Z0-9_-]{1,80}$")

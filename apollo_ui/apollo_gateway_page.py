@@ -1,0 +1,282 @@
+"""Experimental specialist console; deliberately separate from private chat history."""
+import json
+import os
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from PySide6.QtCore import QObject, QThread, Signal, Slot
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QComboBox, QCheckBox, QPlainTextEdit, QSpinBox, QMessageBox, QScrollArea)
+
+from apollo_intelligence_gateway import (CATEGORIES, GatewayError, IntelligenceGateway,
+    Ledger, Mode, OpenAITransport, PublicJob, Route, load_key, save_key, validate_url)
+from ollama_client import OllamaClient
+
+
+class _Worker(QObject):
+    done = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, call):
+        super().__init__()
+        self.call = call
+
+    @Slot()
+    def run(self):
+        try:
+            self.done.emit(self.call())
+        except GatewayError as exc:
+            self.failed.emit(str(exc))
+        except Exception:
+            self.failed.emit("Operation failed. Check configuration and local service.")
+
+
+class GatewayPage(QWidget):
+    def __init__(self, base_dir, config_reader):
+        super().__init__()
+        self.base_dir = Path(base_dir)
+        self.config_reader = config_reader
+        self.thread = None
+        self.operation = None
+        self.settings = self.base_dir / "storage" / "state" / "intelligence_gateway.json"
+        self.db = self.base_dir / "storage" / "databases" / "intelligence_gateway.db"
+        self.ledger = None
+        self.available = set()
+        self.discovery_url = None
+        root = QVBoxLayout(self)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        inner = QWidget()
+        layout = QVBoxLayout(inner)
+        scroll.setWidget(inner)
+        root.addWidget(scroll)
+        layout.addWidget(QLabel("Intelligence Gateway | experimental specialist console"))
+        note = QLabel("Normal Apollo chat and modules remain unchanged. This console sends only its isolated prompt after explicit confirmation. No automatic memory, attachment, tool or source-code sharing. No paid inference.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.mode = QComboBox()
+        self.mode.addItems([m.value for m in Mode])
+        self.url = QLineEdit("http://localhost:3001/v1")
+        self.key = QLineEdit()
+        self.key.setEchoMode(QLineEdit.Password)
+        self.key.setPlaceholderText("Unified API key; never saved in settings")
+        self.model = QComboBox()
+        self.model.setEditable(False)
+        self.category = QComboBox()
+        self.category.addItems(CATEGORIES)
+        self.evidence = QLineEdit()
+        self.evidence.setPlaceholderText("Provider free-tier terms or evidence reference")
+        self.quota = QSpinBox()
+        self.quota.setRange(0, 1000)
+        self.quota.setValue(0)
+        self.cap = QSpinBox()
+        self.cap.setRange(1, 10)
+        self.cap.setValue(2)
+        self.no_billing = QCheckBox("I checked this model and every upstream fallback: billing disabled, free quota available")
+        self.fallback = QCheckBox("Fall back to Ollama if the specialist fails")
+        self.fallback.setChecked(True)
+        self.complex = QCheckBox("Complex task (eligible for Hybrid / Automatic)")
+        for title, widget in [("Mode",self.mode),("Endpoint",self.url),("Credential",self.key),
+                              ("Discovered ready model",self.model),("Reviewed task capability",self.category),
+                              ("Free-tier evidence (not independently verified by Apollo)",self.evidence),
+                              ("Reviewed remaining request allowance",self.quota),("Local attempts per 24h",self.cap)]:
+            layout.addWidget(QLabel(title))
+            layout.addWidget(widget)
+        for w in (self.no_billing, self.fallback, self.complex):
+            layout.addWidget(w)
+        self.status = QLabel("Not connected. Local Only is the default.")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.buttons = []
+        for title, fn in [("Save non-secret preferences",self.save_preferences),
+                          ("Store key in Windows Credential Manager",self.store_key),
+                          ("Test connection / discover ready models",self.discover),
+                          ("Read reported monthly usage",self.usage),
+                          ("Show local request statistics",self.stats)]:
+            b = QPushButton(title)
+            b.clicked.connect(fn)
+            layout.addWidget(b)
+            self.buttons.append(b)
+        self.prompt = QPlainTextEdit()
+        self.prompt.setPlaceholderText("Enter a public-only specialist question. Do not paste private information.")
+        layout.addWidget(self.prompt)
+        b = QPushButton("Run isolated specialist job")
+        b.clicked.connect(self.run_job)
+        self.buttons.append(b)
+        layout.addWidget(b)
+        self.stop = QPushButton("Cancel request")
+        self.stop.clicked.connect(self.cancel)
+        self.stop.setEnabled(False)
+        layout.addWidget(self.stop)
+        self.output = QPlainTextEdit()
+        self.output.setReadOnly(True)
+        layout.addWidget(self.output)
+        layout.addStretch()
+        self.load_preferences()
+        self.url.textChanged.connect(self.invalidate)
+        self.model.currentTextChanged.connect(lambda _: self.no_billing.setChecked(False))
+        self.category.currentTextChanged.connect(lambda _: self.no_billing.setChecked(False))
+
+    def invalidate(self):
+        self.available.clear()
+        self.discovery_url = None
+        self.model.clear()
+        self.no_billing.setChecked(False)
+        self.status.setText("Endpoint changed. Recheck connection.")
+
+    def load_preferences(self):
+        try:
+            data = json.loads(self.settings.read_text(encoding="utf-8"))
+            validate_url(data["url"])
+            self.url.setText(data["url"])
+            self.fallback.setChecked(data.get("fallback") is not False)
+        except (OSError, ValueError, KeyError, TypeError, GatewayError):
+            pass
+        # External mode and grant require explicit selection every launch.
+        self.mode.setCurrentText(Mode.LOCAL.value)
+
+    def save_preferences(self):
+        try:
+            validate_url(self.url.text())
+            self.settings.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.settings.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"version":1,"url":self.url.text(),"fallback":self.fallback.isChecked()}, indent=2),
+                           encoding="utf-8")
+            os.replace(tmp,self.settings)
+            self.status.setText("Preferences saved. Credentials and grants are not in this file.")
+        except Exception:
+            self.status.setText("Preferences could not be saved.")
+
+    def store_key(self):
+        try:
+            save_key(self.url.text(), self.key.text())
+            self.status.setText("Key stored in Windows Credential Manager.")
+        except GatewayError as exc:
+            self.status.setText(str(exc))
+        finally:
+            self.key.clear()
+
+    def _launch(self, operation, call, finish):
+        if self.thread is not None:
+            return
+        self.operation = operation
+        self.thread = QThread(self)
+        self.worker = _Worker(call)
+        self.worker.moveToThread(self.thread)
+        self.thread.started.connect(self.worker.run)
+        self.finish_callback = finish
+        self.worker.done.connect(self._deliver)
+        self.worker.failed.connect(self.status.setText)
+        self.worker.done.connect(self.thread.quit)
+        self.worker.failed.connect(self.thread.quit)
+        self.thread.finished.connect(self.worker.deleteLater)
+        self.thread.finished.connect(self._finished)
+        for button in self.buttons:
+            button.setEnabled(False)
+        self.stop.setEnabled(True)
+        self.status.setText("Request running...")
+        self.thread.start()
+
+    @Slot(object)
+    def _deliver(self, result):
+        self.finish_callback(result)
+
+    @Slot()
+    def _finished(self):
+        self.thread.deleteLater()
+        self.thread = None
+        self.operation = None
+        for button in self.buttons:
+            button.setEnabled(True)
+        self.stop.setEnabled(False)
+
+    def _remote(self):
+        if os.environ.get("APOLLO_SAFE_MODE") == "1" or self.mode.currentText() == Mode.LOCAL.value:
+            raise GatewayError("Select an external mode outside safe mode before contacting a gateway.")
+        url = self.url.text()
+        return OpenAITransport(url, load_key(url))
+
+    def discover(self):
+        try:
+            transport = self._remote()
+            url = self.url.text()
+            def finish(items):
+                if self.url.text() != url:
+                    return
+                self.available = {x["id"] for x in items if x["execution_status"] == "ready"
+                                  and x["id"] not in ("auto","fusion") and not x["id"].startswith("auto:")}
+                self.model.clear()
+                self.model.addItems(sorted(self.available))
+                self.discovery_url = url
+                self.status.setText(f"Connected. {len(self.available)} explicitly ready model IDs. Readiness is not proof of zero cost or capability.")
+            self._launch(transport, lambda: transport.discover(True), finish)
+        except GatewayError as exc:
+            self.status.setText(str(exc))
+
+    def usage(self):
+        try:
+            transport = self._remote()
+            def finish(data):
+                self.output.setPlainText(json.dumps(data, indent=2))
+                self.status.setText("Provider-reported monthly totals; missing metrics are unavailable.")
+            self._launch(transport, transport.usage, finish)
+        except GatewayError as exc:
+            self.status.setText(str(exc))
+
+    def stats(self):
+        try:
+            self.db.parent.mkdir(parents=True, exist_ok=True)
+            rows = Ledger(self.db).summary()
+            self.output.setPlainText("category | attempts | successful responses | avg seconds | reported tokens\n" +
+                                     "\n".join(" | ".join(str(x) if x is not None else "unknown" for x in row) for row in rows))
+        except Exception:
+            self.status.setText("Local statistics unavailable.")
+
+    def run_job(self):
+        try:
+            mode = Mode(self.mode.currentText())
+            cfg = self.config_reader()
+            parts = urlsplit(cfg["ollama_url"])
+            if parts.hostname not in ("localhost","127.0.0.1","::1") or parts.path.rstrip("/"):
+                raise GatewayError("This console requires a native loopback Ollama fallback.")
+            local = OllamaClient(cfg["ollama_url"], cfg["model"], cfg.get("temperature",.65),
+                                 cfg.get("num_ctx",8192), cfg.get("num_batch",256), cfg.get("keep_alive","5m"))
+            text = self.prompt.toPlainText().strip()
+            if not text or len(text) > 24000:
+                raise GatewayError("Enter a question up to 24,000 characters.")
+            routes = ()
+            approved = False
+            if mode != Mode.LOCAL and os.environ.get("APOLLO_SAFE_MODE") != "1":
+                if (self.discovery_url != self.url.text() or self.model.currentText() not in self.available
+                        or not self.no_billing.isChecked() or not self.evidence.text().strip()
+                        or self.quota.value() <= 0):
+                    raise GatewayError("First discover a ready named model and review free-only billing, quota and capability.")
+                approved = QMessageBox.question(self, "External inference permission",
+                    "Send only the question shown in this console to the selected gateway? Confirm it is public, contains no confidential or personal information, and all upstream routes are free-only.",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+                if not approved:
+                    return
+                routes = (Route(model=self.model.currentText(),url=self.url.text(),
+                    categories=(self.category.currentText(),),free_evidence=self.evidence.text(),
+                    expires_at=time.time()+300,no_billing_verified=True,enabled=True,
+                    max_calls=self.cap.value(),quota_remaining=self.quota.value(),context_chars=24000),)
+            else:
+                mode = Mode.LOCAL
+            self.db.parent.mkdir(parents=True, exist_ok=True)
+            gateway = IntelligenceGateway(local, Ledger(self.db), routes, mode, self.fallback.isChecked())
+            job = PublicJob(text,self.category.currentText(),approved,approved,self.complex.isChecked())
+            self.no_billing.setChecked(False)
+            def finish(result):
+                self.output.setPlainText(str(result.get("message",{}).get("content","")))
+                self.status.setText("Untrusted external draft; not verified or saved to memory." if result.get("external_untrusted") else "Local result; not independently verified.")
+            self._launch(gateway,lambda: gateway.collaborate(job),finish)
+        except GatewayError as exc:
+            self.status.setText(str(exc))
+        except Exception:
+            self.status.setText("Could not start specialist job.")
+
+    def cancel(self):
+        if self.operation is not None:
+            self.operation.cancel()
+            self.status.setText("Cancellation requested. Upstream work may not stop immediately.")
