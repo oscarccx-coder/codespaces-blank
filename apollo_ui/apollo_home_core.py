@@ -5,7 +5,7 @@ import time
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal, Property, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget, QCheckBox
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget, QCheckBox, QPlainTextEdit
 
 from apollo_core_activity import CoreActivity, speech_motion_level
 
@@ -23,6 +23,7 @@ class ApolloCoreCanvas(QWidget):
         self.activity = CoreActivity()
         self.reduced_motion = False
         self.show_side_labels = True
+        self.expanded = False
         self._phase = 0.0
         self._elapsed = 0.0
         self._ring_angle = 0.0
@@ -157,7 +158,8 @@ class ApolloCoreCanvas(QWidget):
         breath = .5 + .5 * math.sin(elapsed * math.tau / 5.6)
         voice_level = self._level if speaking else 0.0
         energy = .06 + .10 * breath + .65 * voice_level
-        r = min(h * .265, w * .19, 92)
+        # The same core, scaled to the available viewport in Speak mode.
+        r = min(h * .235, w * .26, 360) if self.expanded else min(h * .265, w * .19, 92)
         p.save(); p.translate(w / 2, h / 2 - 6)
 
         halo_r = r * (1.82 + .18 * breath)
@@ -284,7 +286,7 @@ class ApolloHomeCore(QFrame):
         self.model = QLabel("LOCAL CORE"); self.model.setStyleSheet("font-size:10px;color:#79ac8a")
         header.addWidget(self.model)
         layout.addLayout(header)
-        self.canvas = ApolloCoreCanvas(); layout.addWidget(self.canvas)
+        self.canvas = ApolloCoreCanvas(); layout.addWidget(self.canvas, 1)
         self.title = QLabel(); self.title.setAlignment(Qt.AlignCenter)
         self.title.setStyleSheet("color:#8dffb3;font-size:19px;font-weight:600")
         self.detail = QLabel(); self.detail.setAlignment(Qt.AlignCenter); self.detail.setWordWrap(True)
@@ -315,6 +317,67 @@ class ApolloHomeCore(QFrame):
         self.listen.setText("Listening…" if listening else "Dictate")
         self.listen.setToolTip("Dictate a message, then review it in Chat before sending." if available
                                else "Enable Speech I/O to use dictation.")
+
+
+class ApolloSpeakCore(ApolloHomeCore):
+    """Full-content voice view using the existing core, not a new voice engine."""
+    fullscreen_requested = Signal()
+    wake_changed = Signal(bool)
+    send_requested = Signal()
+
+    def __init__(self, parent=None, reduced_motion=False):
+        super().__init__(parent, reduced_motion)
+        self.canvas.expanded = True
+        self.canvas.show_side_labels = False
+        self.canvas.setMinimumHeight(170)
+        layout = self.layout()
+        self.fullscreen = QPushButton("Full screen")
+        self.fullscreen.setToolTip("Toggle true full screen (F11). Escape exits full screen.")
+        self.fullscreen.clicked.connect(self.fullscreen_requested)
+        layout.itemAt(0).layout().addWidget(self.fullscreen)
+
+        # This is a view of the active Chat draft, not another chat session.
+        draft_row = QHBoxLayout()
+        self.draft = QPlainTextEdit()
+        self.draft.setPlaceholderText("Speak or type a message, then review and send")
+        self.draft.setAccessibleName("Review message for Apollo")
+        self.draft.setFixedHeight(52)
+        self.draft.setStyleSheet("QPlainTextEdit{background:#09150e;color:#d5ffe3;border:1px solid #214e32;border-radius:8px;padding:4px;}")
+        self.send = QPushButton("Send")
+        self.send.clicked.connect(self.send_requested)
+        draft_row.addWidget(self.draft, 1); draft_row.addWidget(self.send)
+        layout.addLayout(draft_row)
+        row = QHBoxLayout()
+        self.wake = QCheckBox("Wake word: Apollo")
+        self.wake.setToolTip("Opt in to the microphone for this session. Review captured messages before sending.")
+        self.wake.toggled.connect(self.wake_changed)
+        self.wake_status = QLabel("Off · microphone closed")
+        self.wake_status.setTextFormat(Qt.PlainText)
+        self.wake_status.setWordWrap(True)
+        row.addWidget(self.wake); row.addWidget(self.wake_status, 1)
+        layout.addLayout(row)
+        self.message_status = QLabel("")
+        self.message_status.setTextFormat(Qt.PlainText)
+        self.message_status.setWordWrap(True)
+        layout.addWidget(self.message_status)
+
+    def set_fullscreen(self, enabled):
+        self.fullscreen.setText("Exit full screen" if enabled else "Full screen")
+
+    def set_wake_status(self, enabled, name, status, available):
+        previous = self.wake.blockSignals(True)
+        self.wake.setChecked(bool(enabled))
+        self.wake.blockSignals(previous)
+        self.wake.setEnabled(bool(available) or bool(enabled))
+        self.wake.setText(name)
+        self.wake_status.setText(status)
+
+    def sync_draft(self, text):
+        if self.draft.toPlainText() == text:
+            return
+        previous = self.draft.blockSignals(True)
+        self.draft.setPlainText(text)
+        self.draft.blockSignals(previous)
 
 
 class ApolloChatCore(QFrame):
