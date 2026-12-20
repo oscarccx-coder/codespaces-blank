@@ -73,7 +73,8 @@ class ChatWakeController:
                 if event['kind'] == 'wake':
                     self.target = (workspace.session_store, workspace.chat_id)
                     if owner.isMinimized(): owner.showNormal()
-                    owner.switch_page('Chat')
+                    if getattr(owner, '_current_page_key', lambda: '')() != 'Speak':
+                        owner.switch_page('Chat')
                     workspace.status.setText(word.title() + ' heard you · speak your message after the wake phrase.')
                 elif event['kind'] == 'command':
                     target = self.target; self.target = None
@@ -83,7 +84,10 @@ class ChatWakeController:
                     if text:
                         draft = workspace.composer.text().rstrip()
                         workspace.composer.setText((draft + '\n' if draft else '') + text)
-                        workspace.composer.setFocus()
+                        if getattr(owner, '_current_page_key', lambda: '')() == 'Speak':
+                            owner.home_core.draft.setFocus()
+                        else:
+                            workspace.composer.setFocus()
                         workspace.status.setText('Voice message ready · review it, then Send.')
                     else:
                         workspace.status.setText('No message recognized · say ' + word.title() + ', pause, then speak again.')

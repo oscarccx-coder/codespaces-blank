@@ -11,7 +11,7 @@ try:
 except ImportError:
     psutil = None
 
-from PySide6.QtCore import Qt, QThreadPool, QTimer, Slot, QUrl, QMimeData
+from PySide6.QtCore import QEvent, Qt, QThreadPool, QTimer, Slot, QUrl, QMimeData
 from apollo_learning_v8 import knowledge_query
 from PySide6.QtGui import QFont, QIcon, QPainter, QColor, QDesktopServices, QKeySequence, QShortcut, QDrag, QCursor
 from PySide6.QtWidgets import (
@@ -39,7 +39,7 @@ from apollo_window_geometry import centered_window_geometry
 from apollo_model_memory import PROFILES, normalize_profile, memory_advice
 from apollo_module_catalog import GROUPS, group_for, is_visible, main_app_for
 from apollo_core_activity import resolve_activity
-from apollo_home_core import ApolloHomeCore
+from apollo_home_core import ApolloSpeakCore
 from apollo_chat_voice import ChatWakeController
 
 
@@ -687,6 +687,7 @@ class ApolloWindow(QMainWindow):
 
         self.setWindowTitle("Apollo")
         self._startup_centre_pending = True
+        self._speak_was_maximized = False
         self.setMinimumSize(900, 600)
         saved_window = self.ui_state.get("window", {})
         if not isinstance(saved_window, dict):
@@ -827,6 +828,7 @@ class ApolloWindow(QMainWindow):
     def _save_ui_state(self):
         if not hasattr(self, "pages") or self._startup_centre_pending:
             return
+        geometry = self.normalGeometry() if self.isFullScreen() or self.isMaximized() else self.geometry()
         selected_module = self._selected_module_id() if hasattr(self, "modules_list") else None
         selected_pending = self._selected_pending_id() if hasattr(self, "pending_modules_list") else None
         state = {
@@ -846,10 +848,10 @@ class ApolloWindow(QMainWindow):
             },
             "core_reduced_motion": bool(self.ui_state.get("core_reduced_motion", False)),
             "window": {
-                "x": self.x(),
-                "y": self.y(),
-                "width": self.width(),
-                "height": self.height(),
+                "x": geometry.x(),
+                "y": geometry.y(),
+                "width": geometry.width(),
+                "height": geometry.height(),
             },
         }
         self.ui_state = state
@@ -890,7 +892,7 @@ class ApolloWindow(QMainWindow):
                     item.setSelected(True)
                     break
 
-        page = state.get("current_page", "Hub")
+        page = state.get("current_page", "Speak")
         legacy_apps_page = (
             page == "Apps"
         )
@@ -942,12 +944,13 @@ class ApolloWindow(QMainWindow):
         text, ok = QInputDialog.getText(
             self,
             "Apollo Command Palette",
-            "Command (chat, workshop, modules, system, memory, settings, control, snapshot):",
+            "Command (speak, chat, workshop, modules, system, memory, settings, control, snapshot):",
         )
         if not ok:
             return
         command = text.strip().lower()
         mapping = {
+            "speak": "Speak",
             "chat": "Chat",
             "workshop": "Coding",
             "coding": "Coding",
@@ -1100,13 +1103,15 @@ class ApolloWindow(QMainWindow):
         right_layout.setContentsMargins(18, 14, 18, 14)
         right_layout.setSpacing(12)
 
-        right_layout.addWidget(self._build_topbar())
+        self.topbar = self._build_topbar()
+        right_layout.addWidget(self.topbar)
 
         self.stack = QStackedWidget()
         self.pages = {}
 
         self.pages["Hub"] = self._build_hub()
         self.pages["Chat"] = self._build_chat()
+        self.pages["Speak"] = self._build_speak()
         self.pages["Medical"] = self._build_medical()
         self.pages["Train"] = self._build_train()
         self.pages["Web"] = self._build_web()
@@ -1118,7 +1123,7 @@ class ApolloWindow(QMainWindow):
         self.pages["Gateway"] = GatewayPage(BASE_DIR, APOLLO_CONFIG.load)
 
         for name in [
-            "Hub", "Chat", "Medical", "Train", "Web",
+            "Speak", "Hub", "Chat", "Medical", "Train", "Web",
             "Coding", "Modules", "System", "Memory", "Settings", "Gateway"
         ]:
             self.stack.addWidget(self.pages[name])
@@ -1146,18 +1151,18 @@ class ApolloWindow(QMainWindow):
         v.addSpacing(12)
 
         self.sidebar_default_labels = {
-            "Hub": "Home", "Chat": "Chat", "Medical": "Medical",
+            "Speak": "Speak", "Hub": "Home", "Chat": "Chat", "Medical": "Medical",
             "Train": "Train", "Web": "Web", "Coding": "Workshop",
             "Modules": "Modules", "System": "System", "Memory": "Memory",
             "Settings": "Settings", "Gateway": "Intelligence Gateway",
         }
         self.sidebar_icons = {
-            "Hub": "⌂", "Chat": "▣", "Medical": "✚", "Train": "◈",
+            "Speak": "◉", "Hub": "⌂", "Chat": "▣", "Medical": "✚", "Train": "◈",
             "Web": "◎", "Coding": "</>", "Modules": "◇", "System": "▤",
             "Memory": "◉", "Settings": "⚙", "Gateway": "↔",
         }
         self.nav_buttons = {}
-        for name in ("Hub", "Chat", "Medical", "Train", "Web",
+        for name in ("Speak", "Hub", "Chat", "Medical", "Train", "Web",
                      "Coding", "Modules", "System", "Memory", "Settings", "Gateway"):
             b = QPushButton()
             b.setObjectName("nav")
@@ -1166,7 +1171,8 @@ class ApolloWindow(QMainWindow):
             b.clicked.connect(lambda checked=False, n=name: self.switch_page(n))
             self.nav_buttons[name] = b
 
-        # Permanent Home: it cannot be hidden, renamed or moved.
+        # Permanent destinations: the Speak core and Home dashboard.
+        v.addWidget(self.nav_buttons["Speak"])
         v.addWidget(self.nav_buttons["Hub"])
 
         scroll = QScrollArea()
@@ -1197,7 +1203,7 @@ class ApolloWindow(QMainWindow):
         v.addWidget(self.nav_buttons["Settings"])
         self.sidebar_privacy_label = label("Local. Private. Yours.", 10, "#8cc7be")
         v.addWidget(self.sidebar_privacy_label)
-        self.nav_buttons["Hub"].setChecked(True)
+        self.nav_buttons["Speak"].setChecked(True)
         self._refresh_sidebar()
         return side
 
@@ -1218,7 +1224,7 @@ class ApolloWindow(QMainWindow):
         self.sidebar_privacy_label.setVisible(not collapsed)
         self.sidebar_customize_btn.setText("＋" if collapsed else "＋  Add / Remove Apps")
 
-        for key in ("Hub", *ordered, "Settings"):
+        for key in ("Speak", "Hub", *ordered, "Settings"):
             button = self.nav_buttons.get(key)
             if button is None:
                 continue
@@ -1226,14 +1232,14 @@ class ApolloWindow(QMainWindow):
             default = self.sidebar_default_labels.get(key, key)
             title = self.sidebar_state.display_label(key, default)
             button.setText(icon if collapsed else f"{icon}    {title}")
-            button.setToolTip(title + (" (right-click to remove)" if key not in ("Hub", "Settings") else ""))
-            if key not in ("Hub", "Settings") and not button.property("_sidebar_remove_menu_connected"):
+            button.setToolTip(title + (" (right-click to remove)" if key not in ("Speak", "Hub", "Settings") else ""))
+            if key not in ("Speak", "Hub", "Settings") and not button.property("_sidebar_remove_menu_connected"):
                 button.setContextMenuPolicy(Qt.CustomContextMenu)
                 button.customContextMenuRequested.connect(
                     lambda position, k=key, b=button: self._sidebar_shortcut_menu(k, b, position)
                 )
                 button.setProperty("_sidebar_remove_menu_connected", True)
-            if key not in ("Hub", "Settings"):
+            if key not in ("Speak", "Hub", "Settings"):
                 self.sidebar_nav_layout.addWidget(button)
                 button.setVisible(self.sidebar_state.is_visible(key))
             else:
@@ -1241,7 +1247,7 @@ class ApolloWindow(QMainWindow):
 
     def _sidebar_shortcut_menu(self, key, button, position):
         """Quick unpin; the app remains installed and accessible elsewhere."""
-        if key in ("Hub", "Settings") or not self.sidebar_state.is_visible(key):
+        if key in ("Speak", "Hub", "Settings") or not self.sidebar_state.is_visible(key):
             return
         menu = QMenu(button)
         remove = menu.addAction("Remove from sidebar")
@@ -1261,7 +1267,7 @@ class ApolloWindow(QMainWindow):
         layout = QVBoxLayout(dialog)
         layout.addWidget(label(
             "Tick to add an installed app to the sidebar; untick to remove it. "
-            "Drag to reorder. Shortcuts never uninstall apps. Home and Settings stay available.",
+            "Drag to reorder. Shortcuts never uninstall apps. Speak, Home and Settings stay available.",
             11, "#a5d1c8"
         ))
 
@@ -1419,11 +1425,15 @@ class ApolloWindow(QMainWindow):
         widget = self.pages.get(name)
         if widget is None:
             return
+        previous = self._current_page_key()
+        if previous == "Speak" and name != "Speak" and self.isFullScreen():
+            self._set_speak_fullscreen(False)
         if name == "Chat" and hasattr(self, "chat_workspace"):
-            self.chat_workspace._entry_source = self.home_core.canvas if self._current_page_key() == "Hub" else None
-        if name == "Hub" and hasattr(self, "chat_workspace"):
+            self.chat_workspace._entry_source = self.home_core.canvas if previous == "Speak" else None
+        if name == "Speak" and previous == "Chat" and hasattr(self, "chat_workspace"):
             self.home_core.canvas.copy_motion_from(self.chat_workspace.core_header.canvas)
         self.stack.setCurrentWidget(widget)
+        self.speak_fullscreen_shortcut.setEnabled(name == "Speak")
         for n, b in self.nav_buttons.items():
             b.setChecked(n == name)
         self._queue_ui_state_save()
@@ -1525,14 +1535,9 @@ class ApolloWindow(QMainWindow):
         hv.addLayout(quick_actions)
         main.addWidget(hero)
 
-        self.home_core = ApolloHomeCore(
-            reduced_motion=bool(self.ui_state.get("core_reduced_motion", False))
-        )
-        self.home_core.chat_requested.connect(lambda: self.switch_page("Chat"))
-        self.home_core.listen_requested.connect(self._dictate_from_home)
-        self.home_core.mute_requested.connect(self.toggle_speech_mute)
-        self.home_core.motion_changed.connect(self._save_core_motion)
-        main.addWidget(self.home_core)
+        speak_btn = QPushButton("◉  Open Speak")
+        speak_btn.clicked.connect(lambda: self.switch_page("Speak"))
+        quick_actions.insertWidget(0, speak_btn)
 
         apps_heading = QHBoxLayout()
         apps_heading.addWidget(label("Pinned Apps", 17, "#e9fffb", True))
@@ -1674,9 +1679,78 @@ class ApolloWindow(QMainWindow):
             if widget is not None:
                 widget.deleteLater()
 
+    def _build_speak(self):
+        self.home_core = ApolloSpeakCore(
+            reduced_motion=bool(self.ui_state.get("core_reduced_motion", False))
+        )
+        core = self.home_core
+        core.chat_requested.connect(lambda: self.switch_page("Chat"))
+        core.listen_requested.connect(self._dictate_from_home)
+        core.mute_requested.connect(self.toggle_speech_mute)
+        core.motion_changed.connect(self._save_core_motion)
+        core.wake_changed.connect(self._toggle_wake_word)
+        core.fullscreen_requested.connect(self._toggle_speak_fullscreen)
+        core.send_requested.connect(self._send_from_speak)
+        composer = self.chat_workspace.composer
+        core.sync_draft(composer.text())
+        composer.textChanged.connect(lambda: core.sync_draft(composer.text()))
+        core.draft.textChanged.connect(self._sync_speak_draft)
+        self.speak_fullscreen_shortcut = QShortcut(QKeySequence("F11"), self)
+        self.speak_fullscreen_shortcut.activated.connect(self._toggle_speak_fullscreen)
+        self.speak_exit_shortcut = QShortcut(QKeySequence("Escape"), self)
+        self.speak_exit_shortcut.activated.connect(self._exit_speak_fullscreen)
+        self.speak_exit_shortcut.setEnabled(False)
+        return core
+
+    def _sync_speak_draft(self):
+        draft = self.home_core.draft.toPlainText()
+        if self.chat_workspace.composer.text() != draft:
+            self.chat_workspace.composer.setText(draft)
+
+    def _send_from_speak(self):
+        workspace = self.chat_workspace
+        if workspace.busy or workspace.io_busy or self.stt_task is not None or self.chat_wake.capturing:
+            return
+        # Don't silently send staged files or canvas data from a voice-only view.
+        if workspace.pending_attachments or workspace.include_canvas.isChecked():
+            self.switch_page("Chat")
+            workspace.status.setText("Review your staged files or canvas in Chat before sending.")
+            return
+        if self.home_core.draft.toPlainText().strip():
+            self.send_chat()
+
+    def _toggle_speak_fullscreen(self):
+        self._set_speak_fullscreen(not self.isFullScreen())
+
+    def _exit_speak_fullscreen(self):
+        if self.isFullScreen():
+            self._set_speak_fullscreen(False)
+
+    def _set_speak_fullscreen(self, enabled):
+        if enabled and not self.isFullScreen():
+            self._speak_was_maximized = self.isMaximized()
+            self.showFullScreen()
+        elif not enabled and self.isFullScreen():
+            if self._speak_was_maximized:
+                self.showMaximized()
+            else:
+                self.showNormal()
+        self._sync_speak_fullscreen_chrome()
+        # Sidebar remains visible, including every existing app shortcut.
+
+    def _sync_speak_fullscreen_chrome(self):
+        enabled = self.isFullScreen()
+        self.topbar.setVisible(not enabled)
+        self.home_core.set_fullscreen(enabled)
+        self.speak_exit_shortcut.setEnabled(enabled)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.WindowStateChange and hasattr(self, "speak_exit_shortcut"):
+            self._sync_speak_fullscreen_chrome()
+
     def _dictate_from_home(self):
-        # Dictation stays on Home so the listening core remains visible. The
-        # existing Chat composer receives the result for review before sending.
+        # Dictation stays in Speak and uses the same review draft as Chat.
         self.start_speech_to_text()
         self._refresh_home_core()
 
@@ -1749,6 +1823,14 @@ class ApolloWindow(QMainWindow):
         available = self._speech_module_ready()
         temporary = workspace is not None and workspace.session_store.temporary
         self.home_core.set_voice(self.speech_muted, available and not temporary, self.stt_task is not None)
+        if home_visible and hasattr(self.home_core, "draft") and workspace is not None:
+            busy = bool(workspace.busy or workspace.io_busy or self.stt_task is not None or self.chat_wake.capturing)
+            self.home_core.draft.setReadOnly(busy)
+            self.home_core.send.setEnabled(not busy and bool(workspace.composer.text().strip()))
+            self.home_core.listen.setEnabled(not busy and available and not temporary)
+            self.home_core.set_wake_status(chat_core.wake.isChecked(), chat_core.wake.text(),
+                                           chat_core.wake_status.text(), chat_core.wake.isEnabled())
+            self.home_core.message_status.setText(str(workspace.status.text())[:180])
         model = getattr(getattr(workspace, "turn_client", None), "model", None) if self.chat_busy else None
         self.home_core.model.setText(str(model or self.client.model)[:48])
 
@@ -2451,12 +2533,21 @@ class ApolloWindow(QMainWindow):
         ).strip()
 
         if transcript:
-            self.chat_input.setText(transcript)
-            self.chat_input.setFocus()
+            if self._current_page_key() == "Speak":
+                draft = self.chat_input.text().rstrip()
+                self.chat_input.setText((draft + "\n" if draft else "") + transcript)
+                self.home_core.draft.setFocus()
+                self.chat_workspace.status.setText("Voice message ready · review it, then Send.")
+            else:
+                self.chat_input.setText(transcript)
+                self.chat_input.setFocus()
             if hasattr(self, "online_text"):
                 self.online_text.setText("Speech converted to text and voice sample saved when enabled — review it, then Send.")
-        elif hasattr(self, "online_text"):
-            self.online_text.setText("No speech was recognized.")
+        else:
+            if hasattr(self, "online_text"):
+                self.online_text.setText("No speech was recognized.")
+            if self._current_page_key() == "Speak":
+                self.chat_workspace.status.setText("No speech was recognized. Try Dictate again.")
 
     def _retry_dictation_after_wake(self):
         self._stt_waiting_for_wake = False
