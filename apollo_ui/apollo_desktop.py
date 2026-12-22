@@ -6,11 +6,13 @@ from PySide6.QtWidgets import (
     QListWidget, QListWidgetItem, QListView, QPushButton, QTabBar, QStyle,
     QAbstractItemView, QFrame, QSizePolicy, QStyledItemDelegate, QScrollArea,
     QStackedWidget, QStackedLayout, QGraphicsOpacityEffect, QMessageBox,
+    QBoxLayout, QMenu,
 )
 from apollo_module_catalog import group_for
 from apollo_home_core import ApolloCoreCanvas
 from apollo_desktop_layout import DesktopLayoutStore
 from apollo_desktop_board import ShortcutBoard
+from apollo_sidebar_button import SidebarButton
 
 CORE_GROUPS = {
     "Chat": "Everyday", "Medical": "Everyday", "Train": "Memory & Learning",
@@ -415,26 +417,45 @@ class DesktopPage(QWidget):
             self._render()
 
 
+TASKBAR_EDGES = ("left", "right", "top", "bottom")
+SIDE_DOCK_WIDTH = 210
+
+
+def normalize_taskbar_edge(value):
+    return value if isinstance(value, str) and value in TASKBAR_EDGES else "left"
+
+
 class DesktopTaskbar(QFrame):
-    """One tab per opened view. Closing a tab never disables its module."""
+    """One dock with four orientations; one open-view registry in all of them."""
     activated = Signal(str)
     close_requested = Signal(str)
     favourites_requested = Signal()
+    edge_requested = Signal(str)
+    fullscreen_requested = Signal()
+    quit_requested = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, edge="left"):
         super().__init__(parent)
         self.setObjectName("desktopTaskbar")
-        row = QHBoxLayout(self)
-        row.setContentsMargins(10, 6, 10, 6)
-        row.setSpacing(8)
+        self.edge = normalize_taskbar_edge(edge)
+        self._foreground = None
+        self._vertical_signature = None
+        self._vertical_buttons = {}
+        self.dock_layout = QBoxLayout(QBoxLayout.LeftToRight, self)
+        self.dock_layout.setContentsMargins(10, 8, 10, 8)
+        self.dock_layout.setSpacing(8)
         self.desktop = QPushButton("▦  Desktop")
         self.desktop.setCheckable(True)
         self.desktop.clicked.connect(lambda: self.activated.emit("Apps"))
-        row.addWidget(self.desktop)
+        self.dock_layout.addWidget(self.desktop)
         self.speak = QPushButton("◉  Speak")
         self.speak.setCheckable(True)
         self.speak.clicked.connect(lambda: self.activated.emit("Speak"))
-        row.addWidget(self.speak)
+        self.dock_layout.addWidget(self.speak)
+
+        self.open_apps_title = QLabel("Open apps")
+        self.open_apps_title.setObjectName("taskbarSection")
+        self.dock_layout.addWidget(self.open_apps_title)
         self.tabs = QTabBar()
         self.tabs.setObjectName("desktopTasks")
         self.tabs.setDocumentMode(False)
@@ -446,16 +467,123 @@ class DesktopTaskbar(QFrame):
         self.tabs.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.tabs.currentChanged.connect(self._activate)
         self.tabs.tabBarClicked.connect(self._activate)
-        self._foreground = None
         self.tabs.tabCloseRequested.connect(self._close)
-        row.addWidget(self.tabs, 1)
+        self.tabs.tabMoved.connect(lambda *_: self._refresh_vertical())
+        self.dock_layout.addWidget(self.tabs, 1)
+
+        self.tasks_scroll = QScrollArea()
+        self.tasks_scroll.setObjectName("verticalTaskScroll")
+        self.tasks_scroll.setFrameShape(QFrame.NoFrame)
+        self.tasks_scroll.setWidgetResizable(True)
+        self.tasks_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.tasks_scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.tasks_host = QWidget()
+        self.tasks_host.setObjectName("verticalTaskHost")
+        self.tasks_host_layout = QVBoxLayout(self.tasks_host)
+        self.tasks_host_layout.setContentsMargins(0, 0, 0, 0)
+        self.tasks_host_layout.setSpacing(4)
+        self.tasks_host_layout.setAlignment(Qt.AlignTop)
+        self.tasks_scroll.setWidget(self.tasks_host)
+        self.dock_layout.addWidget(self.tasks_scroll, 1)
+
         self.favourites = QPushButton("Shortcuts")
         self.favourites.setCheckable(True)
         self.favourites.clicked.connect(self.favourites_requested.emit)
-        row.addWidget(self.favourites)
+        self.dock_layout.addWidget(self.favourites)
+        self.fullscreen = QPushButton("Full screen")
+        self.fullscreen.setToolTip("Toggle fullscreen workspace (F11). Escape exits fullscreen.")
+        self.fullscreen.clicked.connect(self.fullscreen_requested.emit)
+        self.dock_layout.addWidget(self.fullscreen)
+        self.options = QPushButton("Taskbar")
+        self.options.setToolTip("Move the taskbar to any screen edge")
+        self.options_menu = QMenu(self.options)
+        self.edge_actions = {}
+        for item in TASKBAR_EDGES:
+            action = self.options_menu.addAction("Dock " + item)
+            action.setCheckable(True)
+            action.triggered.connect(lambda checked=False, edge=item: self.edge_requested.emit(edge))
+            self.edge_actions[item] = action
+        self.options_menu.addSeparator()
+        self.options_menu.addAction("Close Apollo").triggered.connect(self.quit_requested.emit)
+        self.options.setMenu(self.options_menu)
+        self.dock_layout.addWidget(self.options)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(
+            lambda point: self.options_menu.exec(self.mapToGlobal(point)))
+        for button in (self.desktop, self.speak, self.favourites, self.fullscreen, self.options):
+            button.setMinimumHeight(34)
+            button.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        self.set_edge(self.edge)
+
+    @property
+    def vertical(self):
+        return self.edge in ("left", "right")
+
+    def set_edge(self, edge):
+        self.edge = normalize_taskbar_edge(edge)
+        vertical = self.vertical
+        self.dock_layout.setDirection(QBoxLayout.TopToBottom if vertical else QBoxLayout.LeftToRight)
+        self.tabs.setVisible(not vertical)
+        self.tasks_scroll.setVisible(vertical)
+        self.open_apps_title.setVisible(vertical)
+        if vertical:
+            self.setFixedWidth(SIDE_DOCK_WIDTH)
+            self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+        else:
+            self.setMinimumWidth(0)
+            self.setMaximumWidth(16777215)
+            self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        for item, action in self.edge_actions.items():
+            action.setChecked(item == self.edge)
+        self._refresh_vertical()
+        self.updateGeometry()
+
+    def set_fullscreen(self, enabled):
+        self.fullscreen.setText("Exit full screen" if enabled else "Full screen")
 
     def _index(self, key):
         return next((i for i in range(self.tabs.count()) if self.tabs.tabData(i) == key), -1)
+
+    def _refresh_vertical(self):
+        signature = tuple((self.tabs.tabData(i), self.tabs.tabText(i))
+                          for i in range(self.tabs.count()))
+        if signature != self._vertical_signature:
+            previous_scroll = self.tasks_scroll.verticalScrollBar().value()
+            self._vertical_signature = signature
+            self._vertical_buttons.clear()
+            while self.tasks_host_layout.count():
+                item = self.tasks_host_layout.takeAt(0)
+                if item.widget() is not None:
+                    item.widget().hide()
+                    item.widget().deleteLater()
+            if not signature:
+                note = QLabel("No open apps")
+                note.setObjectName("taskbarEmpty")
+                self.tasks_host_layout.addWidget(note)
+            for key, title in signature:
+                row = QWidget()
+                row.setObjectName("verticalTaskRow")
+                layout = QHBoxLayout(row)
+                layout.setContentsMargins(0, 0, 0, 0)
+                layout.setSpacing(3)
+                button = SidebarButton()
+                button.setCheckable(True)
+                button.set_navigation("◈", title, False, SIDE_DOCK_WIDTH-20-18-28-3)
+                button.setToolTip(title)
+                button.clicked.connect(lambda checked=False, target=key: self.activated.emit(target))
+                layout.addWidget(button, 1)
+                close = QPushButton("×")
+                close.setObjectName("taskClose")
+                close.setFixedSize(27, 32)
+                close.setToolTip("Close " + title + " view")
+                close.setAccessibleName("Close " + title + " view")
+                close.clicked.connect(lambda checked=False, target=key: self.close_requested.emit(target))
+                layout.addWidget(close)
+                self.tasks_host_layout.addWidget(row)
+                self._vertical_buttons[key] = button
+            self.tasks_scroll.verticalScrollBar().setValue(previous_scroll)
+        for key, button in self._vertical_buttons.items():
+            button.setChecked(key == self._foreground)
 
     def select(self, key, title):
         self._foreground = key
@@ -468,17 +596,18 @@ class DesktopTaskbar(QFrame):
                 if index < 0:
                     index = self.tabs.addTab(title)
                     self.tabs.setTabData(index, key)
-                    self.tabs.setTabToolTip(index, title)
+                self.tabs.setTabText(index, title)
+                self.tabs.setTabToolTip(index, title)
                 self.tabs.setCurrentIndex(index)
                 self.tabs.setEnabled(True)
             else:
-                # Keep open views clickable but avoid implying one is foreground.
                 self.tabs.setCurrentIndex(-1)
             self.tabs.setProperty("desktopForeground", key not in ("Apps", "Speak"))
             self.tabs.style().unpolish(self.tabs)
             self.tabs.style().polish(self.tabs)
         finally:
             self.tabs.blockSignals(False)
+        self._refresh_vertical()
 
     def forget(self, key):
         index = self._index(key)
@@ -488,6 +617,7 @@ class DesktopTaskbar(QFrame):
                 self.tabs.removeTab(index)
             finally:
                 self.tabs.blockSignals(False)
+            self._refresh_vertical()
 
     def keys(self):
         return [self.tabs.tabData(i) for i in range(self.tabs.count())]
@@ -521,6 +651,13 @@ QFrame#desktopDetails, QFrame#desktopTaskbar { background: #0a2223;
     border: 1px solid #135a53; border-radius: 8px; }
 QFrame#desktopTaskbar QPushButton { padding: 7px 12px; border-radius: 6px; }
 QFrame#desktopTaskbar QPushButton:checked { background: #0c3935; border: 1px solid #24caae; }
+QLabel#taskbarSection { color: #9fc8c1; background: transparent; font-weight: 600; padding: 6px 3px; }
+QLabel#taskbarEmpty { color: #91bdb6; background: transparent; padding: 6px 3px; }
+QScrollArea#verticalTaskScroll, QWidget#verticalTaskHost, QWidget#verticalTaskRow {
+    background: transparent; border: 0px; }
+QFrame#desktopTaskbar QPushButton#taskClose { padding: 0px; background: transparent;
+    border: 1px solid transparent; color: #9fc8c1; font-size: 18px; }
+QFrame#desktopTaskbar QPushButton#taskClose:hover { color: #e5a2a2; border: 1px solid #17675d; }
 QTabBar#desktopTasks::tab { padding: 8px 12px; min-width: 70px;
     max-width: 200px; border-radius: 5px; }
 QTabBar#desktopTasks::tab:selected { border-bottom: 2px solid #24caae; }

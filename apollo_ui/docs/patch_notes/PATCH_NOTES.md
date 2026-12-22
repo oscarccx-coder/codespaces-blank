@@ -1,3 +1,10 @@
+## 2026-12-22 — Full-screen Apollo workspace and configurable taskbar
+
+- Desktop and its backend application views use a true full-screen shell by default. The taskbar stays available while switching between apps; leaving for Speak restores the prior window state so Speak retains its own fullscreen control.
+- The taskbar defaults to a readable left-side dock and can be moved to the left, right, top or bottom through its Taskbar menu. The same open views and cached form drafts are retained at every edge. Vertical dock labels wrap and open views have individual close controls.
+- F11 or the taskbar fullscreen button toggles the workspace; Escape exits fullscreen. Fullscreen preference and taskbar position persist locally. The full-screen Desktop hides the redundant top ask bar to maximise wallpaper and shortcut space.
+- Existing desktop arrangement, live core wallpaper, legacy shortcuts drawer, module permissions and data are unchanged. Fifteen focused Qt tests cover compact layouts at all edges, dock switching and actual fullscreen entry/exit; the normal and 125% offscreen runs passed.
+
 ## 2026-12-22 — Personal desktop and live core wallpaper
 
 - Desktop now opens a personal shortcut canvas. Drag icons into open grid cells; dropping onto another icon swaps their positions. Ctrl+arrow keys move a focused shortcut, and double-click opens it.
