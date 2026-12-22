@@ -45,6 +45,7 @@ from apollo_home_core import ApolloSpeakCore
 from apollo_speak_models import SpeakModelControls
 from apollo_theme import Theme
 from apollo_theme_ui import AppearancePage, ThemeController
+from apollo_startup import StartupOverlay, startup_preferences, intro_enabled
 from apollo_ui_layout import scroll_page, wrap_long_labels
 from apollo_desktop_dock import DesktopDockHost
 from apollo_desktop import DesktopPage, DesktopTaskbar, DESKTOP_STYLE, normalize_taskbar_edge
@@ -705,6 +706,7 @@ class ApolloWindow(QMainWindow):
 
         self.setWindowTitle("Apollo")
         self._startup_centre_pending = True
+        self._startup_overlay = None
         self._speak_was_maximized = False
         self._desktop_taskbar_edge = normalize_taskbar_edge(self.ui_state.get("desktop_taskbar_edge"))
         self._desktop_auto_hide = self.ui_state.get("desktop_auto_hide", True) is not False
@@ -849,6 +851,45 @@ class ApolloWindow(QMainWindow):
             self._apply_desktop_fullscreen(self._current_page_key())
             self._queue_ui_state_save()
 
+    def _startup_target(self):
+        # Do not change the restored page to play an animation.
+        key = self._current_page_key()
+        if key == "Apps":
+            return self.desktop_page.wallpaper
+        if key == "Speak":
+            return self.home_core.canvas
+        if key == "Chat":
+            return self.chat_workspace.core_header.canvas
+        return None
+
+    def _set_startup_preference(self, key, value):
+        if key in ("startup_animation", "startup_sound"):
+            self.ui_state[key] = bool(value)
+            self._queue_ui_state_save()
+
+    def _prepare_startup_intro(self, *, replay=False):
+        if self._startup_overlay is not None or self._closing:
+            return self._startup_overlay
+        if not intro_enabled(self.ui_state, replay=replay):
+            return None
+        _, sound = startup_preferences(self.ui_state)
+        # Respect the existing mute switch and never capture or interrupt voice.
+        sound = (sound and not self.speech_muted and self.speech_task is None
+                 and self.stt_task is None and not self.chat_wake.enabled
+                 and not self.chat_busy)
+        overlay = StartupOverlay(self.centralWidget(), self.theme_controller.theme,
+                                 self._startup_target, sound=sound)
+        self._startup_overlay = overlay
+        overlay.finished.connect(lambda: setattr(self, "_startup_overlay", None))
+        return overlay
+
+    def _preview_startup_intro(self):
+        overlay = self._prepare_startup_intro(replay=True)
+        if overlay is not None:
+            overlay.begin()
+        else:
+            self.statusBar().showMessage("Startup preview is disabled while Reduce motion is on.", 5000)
+
     def _save_ui_state(self):
         if not hasattr(self, "pages") or self._startup_centre_pending:
             return
@@ -874,6 +915,8 @@ class ApolloWindow(QMainWindow):
                 "muted": bool(getattr(self, "speech_muted", False)),
             },
             "core_reduced_motion": bool(self.ui_state.get("core_reduced_motion", False)),
+            "startup_animation": startup_preferences(self.ui_state)[0],
+            "startup_sound": startup_preferences(self.ui_state)[1],
             "appearance": self.theme_controller.theme.to_state(),
             "window": {
                 "x": geometry.x(),
@@ -1898,6 +1941,8 @@ class ApolloWindow(QMainWindow):
 
     def _save_core_motion(self, reduced):
         self.ui_state["core_reduced_motion"] = bool(reduced)
+        if reduced and getattr(self, "_startup_overlay", None) is not None:
+            self._startup_overlay.finish()
         if hasattr(self, "chat_workspace"):
             self.chat_workspace.core_header.canvas.set_reduced_motion(reduced)
         if hasattr(self, "desktop_page"):
@@ -6298,7 +6343,11 @@ class ApolloWindow(QMainWindow):
         self.settings_tabs.addTab(scroll_page(GatewayKeySettings(self.pages["Gateway"],
             lambda: self.switch_page("Gateway"))), "API Keys")
 
-        self.settings_tabs.addTab(scroll_page(AppearancePage(self.theme_controller.theme, self._apply_appearance)), "Appearance")
+        self.settings_tabs.addTab(scroll_page(AppearancePage(
+            self.theme_controller.theme, self._apply_appearance,
+            startup_state=startup_preferences(self.ui_state),
+            startup_change=self._set_startup_preference,
+            startup_preview=self._preview_startup_intro)), "Appearance")
 
         self.settings_tabs.currentChanged.connect(
             self._settings_tab_changed
@@ -6786,6 +6835,9 @@ class ApolloWindow(QMainWindow):
             event.ignore()
             return
         self._closing = True
+        if getattr(self, "_startup_overlay", None) is not None:
+            self._startup_overlay.finish(notify=False)
+            self._startup_overlay = None
         self.core_activity_timer.stop()
         self.status_probe.stop()
         self.gpu_probe.stop()
@@ -6828,21 +6880,39 @@ def main():
     app.setStyle("Fusion")
 
     win = ApolloWindow()
+    intro = win._prepare_startup_intro()
     win.show()
     restarted_commit = os.environ.pop(NOTICE_ENV, "")
-    if COMMIT.fullmatch(restarted_commit) and restarted_commit == win._running_git_commit:
-        def show_update_notice():
+
+    def show_update_notice():
+        if not win._closing:
             QMessageBox.information(win, "Apollo update complete",
                 "Apollo has been updated and restarted successfully.\n"
                 f"Installed Git commit: {restarted_commit[:12]}")
-        QTimer.singleShot(500, show_update_notice)
-    # Wait for first paint/window-manager decorations before centering. The
-    # queued save during initialization cannot preserve an off-screen position.
-    QTimer.singleShot(0, win.center_on_startup)
+
     def first_run_setup():
+        if win._closing:
+            return
         from apollo_setup_ui import maybe_show_first_run
         win._setup_dialog = maybe_show_first_run(win, BASE_DIR)
-    QTimer.singleShot(1300, first_run_setup)
+
+    def after_intro():
+        # Setup and restart notices must never open underneath the animation.
+        if win._closing:
+            return
+        if COMMIT.fullmatch(restarted_commit) and restarted_commit == win._running_git_commit:
+            QTimer.singleShot(500, show_update_notice)
+        QTimer.singleShot(1300, first_run_setup)
+
+    def after_show():
+        win.center_on_startup()
+        if intro is not None and not intro.done:
+            intro.finished.connect(after_intro)
+            intro.begin()
+        else:
+            after_intro()
+
+    QTimer.singleShot(0, after_show)
 
     sys.exit(app.exec())
 
