@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
     QPushButton, QComboBox, QCheckBox, QPlainTextEdit, QSpinBox, QMessageBox, QScrollArea)
 
 from apollo_intelligence_gateway import (CATEGORIES, GatewayError, IntelligenceGateway,
-    Ledger, Mode, OpenAITransport, PublicJob, Route, load_key, save_key, validate_url)
+    Ledger, Mode, OpenAITransport, PublicJob, Route, load_key, save_key, validate_url, provider_for)
 from ollama_client import OllamaClient
 
 
@@ -30,6 +30,22 @@ class _Worker(QObject):
             self.failed.emit(str(exc))
         except Exception:
             self.failed.emit("Operation failed. Check configuration and local service.")
+
+
+PROVIDER_PRESETS = (
+    ("FreeLLMAPI (local)", "http://localhost:3001/v1"),
+    ("OpenRouter — named free models", "https://openrouter.ai/api/v1"),
+    ("Groq — free-plan text models", "https://api.groq.com/openai/v1"),
+    ("Custom /v1 endpoint", None),
+)
+PROVIDER_LINKS = {
+    "https://openrouter.ai/api/v1": ('<a href="https://openrouter.ai/keys">Create API key</a>'
+        ' · <a href="https://openrouter.ai/collections/free-models">Free models</a>'
+        ' · <a href="https://openrouter.ai/docs/faq">Limits</a>'),
+    "https://api.groq.com/openai/v1": ('<a href="https://console.groq.com/keys">Create API key</a>'
+        ' · <a href="https://console.groq.com/docs/rate-limits">Free plan limits</a>'),
+    "http://localhost:3001/v1": '<a href="https://github.com/tashfeenahmed/freellmapi">FreeLLMAPI setup</a>',
+}
 
 
 class GatewayPage(QWidget):
@@ -59,12 +75,20 @@ class GatewayPage(QWidget):
         layout.addWidget(note)
         self.mode = QComboBox()
         self.mode.addItems([m.value for m in Mode])
+        self.provider = QComboBox()
+        for title, endpoint in PROVIDER_PRESETS:
+            self.provider.addItem(title, endpoint)
+        self.provider_links = QLabel()
+        self.provider_links.setWordWrap(True)
+        self.provider_links.setOpenExternalLinks(True)
         self.url = QLineEdit("http://localhost:3001/v1")
         self.key = QLineEdit()
         self.key.setEchoMode(QLineEdit.Password)
-        self.key.setPlaceholderText("Unified API key; never saved in settings")
+        self.key.setPlaceholderText("Provider API key; never saved in settings")
         self.model = QComboBox()
         self.model.setEditable(False)
+        self.model.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.model.setMinimumContentsLength(12)
         self.category = QComboBox()
         self.category.addItems(CATEGORIES)
         self.evidence = QLineEdit()
@@ -75,12 +99,16 @@ class GatewayPage(QWidget):
         self.cap = QSpinBox()
         self.cap.setRange(1, 10)
         self.cap.setValue(2)
-        self.no_billing = QCheckBox("I checked this model and every upstream fallback: billing disabled, free quota available")
+        self.no_billing = QCheckBox("Free-only plan and quota reviewed")
+        self.no_billing.setToolTip("Confirm this account, model and all upstream fallbacks are free-only, with no billing enabled.")
         self.fallback = QCheckBox("Fall back to Ollama if the specialist fails")
         self.fallback.setChecked(True)
         self.complex = QCheckBox("Complex task (eligible for Hybrid / Automatic)")
+        layout.addWidget(QLabel("Provider"))
+        layout.addWidget(self.provider)
+        layout.addWidget(self.provider_links)
         for title, widget in [("Mode",self.mode),("Endpoint",self.url),("Credential",self.key),
-                              ("Discovered ready model",self.model),("Reviewed task capability",self.category),
+                              ("Discovered model (review before use)",self.model),("Reviewed task capability",self.category),
                               ("Free-tier evidence (not independently verified by Apollo)",self.evidence),
                               ("Reviewed remaining request allowance",self.quota),("Local attempts per 24h",self.cap)]:
             layout.addWidget(QLabel(title))
@@ -93,7 +121,7 @@ class GatewayPage(QWidget):
         self.buttons = []
         for title, fn in [("Save non-secret preferences",self.save_preferences),
                           ("Store key in Windows Credential Manager",self.store_key),
-                          ("Test connection / discover ready models",self.discover),
+                          ("Test connection / discover models",self.discover),
                           ("Read reported monthly usage",self.usage),
                           ("Show local request statistics",self.stats)]:
             b = QPushButton(title)
@@ -116,11 +144,30 @@ class GatewayPage(QWidget):
         layout.addWidget(self.output)
         layout.addStretch()
         self.load_preferences()
+        self._sync_provider_preset()
+        self.provider.currentIndexChanged.connect(self._select_preset)
         self.url.textChanged.connect(self.invalidate)
         self.model.currentTextChanged.connect(lambda _: self.no_billing.setChecked(False))
         self.category.currentTextChanged.connect(lambda _: self.no_billing.setChecked(False))
 
+    def _select_preset(self, _index):
+        endpoint = self.provider.currentData()
+        if endpoint:
+            self.url.setText(endpoint)
+        else:
+            self.provider_links.setText("Enter a trusted OpenAI-compatible /v1 endpoint.")
+
+    def _sync_provider_preset(self):
+        endpoint = self.url.text().rstrip("/")
+        previous = self.provider.blockSignals(True)
+        index = self.provider.findData(endpoint)
+        self.provider.setCurrentIndex(index if index >= 0 else self.provider.count() - 1)
+        self.provider.blockSignals(previous)
+        self.provider_links.setText(PROVIDER_LINKS.get(endpoint, "Enter a trusted /v1 endpoint."))
+
     def invalidate(self):
+        self.key.clear()
+        self._sync_provider_preset()
         self.available.clear()
         self.discovery_url = None
         self.model.clear()
@@ -207,13 +254,13 @@ class GatewayPage(QWidget):
             def finish(items):
                 if self.url.text() != url:
                     return
-                self.available = {x["id"] for x in items if x["execution_status"] == "ready"
+                self.available = {x["id"] for x in items if x["execution_status"] in ("ready", "listed")
                                   and x["id"] not in ("auto","fusion") and not x["id"].startswith("auto:")}
                 self.model.clear()
                 self.model.addItems(sorted(self.available))
                 self.discovery_url = url
                 self.models_changed.emit()
-                self.status.setText(f"Connected. {len(self.available)} explicitly ready model IDs. Readiness is not proof of zero cost or capability.")
+                self.status.setText(f"Connected. {len(self.available)} eligible named models listed. Availability is not proof of zero cost, plan status or capability.")
             self._launch(transport, lambda: transport.discover(True), finish)
         except GatewayError as exc:
             self.status.setText(str(exc))
@@ -262,6 +309,7 @@ class GatewayPage(QWidget):
                 if not approved:
                     return
                 routes = (Route(model=self.model.currentText(),url=self.url.text(),
+                    provider=provider_for(self.url.text()),
                     categories=(self.category.currentText(),),free_evidence=self.evidence.text(),
                     expires_at=time.time()+300,no_billing_verified=True,enabled=True,
                     max_calls=self.cap.value(),quota_remaining=self.quota.value(),context_chars=24000),)

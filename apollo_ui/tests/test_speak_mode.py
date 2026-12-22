@@ -186,6 +186,28 @@ class SpeakWidgetTests(unittest.TestCase):
             workspace.close()
             gateway.close()
 
+    def test_gateway_provider_selection_clears_previous_key_and_discovery(self):
+        from PySide6.QtWidgets import QApplication
+        from apollo_gateway_page import GatewayPage
+        app = QApplication.instance() or QApplication([])
+        with TemporaryDirectory() as root:
+            gateway = GatewayPage(root, lambda: {})
+            gateway.key.setText("unsaved-secret")
+            gateway.available = {"old-model"}
+            gateway.model.addItem("old-model")
+            gateway.no_billing.setChecked(True)
+            gateway.provider.setCurrentIndex(1)
+            self.assertEqual(gateway.url.text(), "https://openrouter.ai/api/v1")
+            self.assertEqual(gateway.key.text(), "")
+            self.assertEqual(gateway.available, set())
+            self.assertFalse(gateway.no_billing.isChecked())
+            self.assertIn("https://openrouter.ai/keys", gateway.provider_links.text())
+            gateway.provider.setCurrentIndex(2)
+            self.assertEqual(gateway.url.text(), "https://api.groq.com/openai/v1")
+            self.assertIn("https://console.groq.com/keys", gateway.provider_links.text())
+            self.assertIsNone(gateway.thread)
+            gateway.close()
+
 
 if __name__ == "__main__":
     unittest.main()

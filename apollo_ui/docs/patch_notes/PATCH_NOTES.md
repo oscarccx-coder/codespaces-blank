@@ -1,3 +1,10 @@
+## 2026-12-22 — Readable sidebar and cloud specialist providers
+
+- Navigation labels wrap at word boundaries, including renamed application shortcuts. Rows grow to fit, with unchanged text size, distinct icons and preserved keyboard navigation. Icon-only mode still works; saved sidebar width is respected.
+- Intelligence Gateway adds direct OpenRouter and Groq presets with account/key links and model discovery. Use https://openrouter.ai/api/v1 or https://api.groq.com/openai/v1 respectively.
+- OpenRouter discovery accepts named free text models only with zero listed text prices and caps input/output routing prices at zero. Groq discovery restricts choices to documented free-plan chat model IDs. Availability, account tier and quotas must still be reviewed by the owner; no paid plan or key is created automatically.
+- Provider selection does not share keys, private chat context or approval between providers. Existing public-only specialist job approval and request limits still apply.
+
 ## 2026-12-22 — Internal Git update and restart / Speak model controls
 
 - The internal Update Centre invokes the same guarded Python Git updater directly, avoiding batch quoting and hidden pause problems. The Git result now distinguishes an available update, an already-current checkout, an actual verified commit advance, and a failed or unverified operation.

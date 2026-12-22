@@ -32,6 +32,7 @@ from module_repair_engine import ModuleRepairEngine
 from apollo_runtime import ApolloRuntime
 from apollo_shell import ApolloShell, VALID_TILE_SIZES, TILE_SPANS, HUB_COLUMNS, pack_tiles
 from apollo_sidebar import SidebarLayoutStore
+from apollo_sidebar_button import SidebarButton
 from apollo_personality import personality_instruction, normalize_sarcasm_level, LEVELS
 from apollo_config import ApolloConfigStore
 from apollo_docs import PatchDocs
@@ -1158,12 +1159,13 @@ class ApolloWindow(QMainWindow):
         v.setContentsMargins(10, 16, 10, 12)
         v.setSpacing(7)
 
-        self.sidebar_logo = label("△  A P O L L O", 20, "#dffbf5", True)
+        self.sidebar_logo = label("△ APOLLO", 20, "#dffbf5", True)
         v.addWidget(self.sidebar_logo)
         self.sidebar_tagline = label(
             "Adaptive Personal Orchestrated\nLearning & Logic Overseer",
             9, "#8bbab3"
         )
+        self.sidebar_tagline.setWordWrap(True)
         v.addWidget(self.sidebar_tagline)
         v.addSpacing(12)
 
@@ -1181,10 +1183,8 @@ class ApolloWindow(QMainWindow):
         self.nav_buttons = {}
         for name in ("Speak", "Hub", "Chat", "Medical", "Train", "Web",
                      "Coding", "Modules", "System", "Memory", "Settings", "Gateway"):
-            b = QPushButton()
-            b.setObjectName("nav")
+            b = SidebarButton()
             b.setCheckable(True)
-            b.setMinimumHeight(34)
             b.clicked.connect(lambda checked=False, n=name: self.switch_page(n))
             self.nav_buttons[name] = b
 
@@ -1211,8 +1211,8 @@ class ApolloWindow(QMainWindow):
         self.dynamic_nav_host = self.sidebar_nav_host
         self.dynamic_nav_layout = self.sidebar_nav_layout
 
-        self.sidebar_customize_btn = QPushButton("＋  Add / Remove Apps")
-        self.sidebar_customize_btn.setToolTip("Add, remove, reorder and rename installed app shortcuts")
+        self.sidebar_customize_btn = SidebarButton()
+        self.sidebar_customize_btn.setToolTip("Add / Remove Apps — reorder and rename installed app shortcuts")
         self.sidebar_customize_btn.clicked.connect(self.open_sidebar_manager)
         v.addWidget(self.sidebar_customize_btn)
 
@@ -1236,10 +1236,11 @@ class ApolloWindow(QMainWindow):
         collapsed = bool(self.sidebar_state.state()["collapsed"])
         width = 76 if collapsed else self.sidebar_state.state()["width"]
         self.sidebar_frame.setFixedWidth(width)
-        self.sidebar_logo.setText("△" if collapsed else "△  A P O L L O")
+        self.sidebar_logo.setText("△" if collapsed else "△ APOLLO")
+        self.sidebar_logo.setAlignment(Qt.AlignCenter if collapsed else Qt.AlignLeft | Qt.AlignVCenter)
         self.sidebar_tagline.setVisible(not collapsed)
         self.sidebar_privacy_label.setVisible(not collapsed)
-        self.sidebar_customize_btn.setText("＋" if collapsed else "＋  Add / Remove Apps")
+        self.sidebar_customize_btn.set_navigation("＋", "Manage Apps", collapsed, width - 20)
 
         for key in ("Speak", "Hub", *ordered, "Settings"):
             button = self.nav_buttons.get(key)
@@ -1248,7 +1249,7 @@ class ApolloWindow(QMainWindow):
             icon = self.sidebar_icons.get(key, "◈")
             default = self.sidebar_default_labels.get(key, key)
             title = self.sidebar_state.display_label(key, default)
-            button.setText(icon if collapsed else f"{icon}    {title}")
+            button.set_navigation(icon, title, collapsed, width - 20 - 18)
             button.setToolTip(title + (" (right-click to remove)" if key not in ("Speak", "Hub", "Settings") else ""))
             if key not in ("Speak", "Hub", "Settings") and not button.property("_sidebar_remove_menu_connected"):
                 button.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -4571,10 +4572,8 @@ class ApolloWindow(QMainWindow):
             # Offer every installed UI-capable module in the sidebar picker,
             # even if its normal UI placement is Settings Apps or hidden.
             # Building a shortcut must not instantiate the app's actual UI.
-            button = QPushButton(str(module_info.get("title", module_id)))
-            button.setObjectName("nav")
+            button = SidebarButton()
             button.setCheckable(True)
-            button.setMinimumHeight(34)
             button.clicked.connect(
                 lambda checked=False, target=module_id: self.open_module_app(target)
             )

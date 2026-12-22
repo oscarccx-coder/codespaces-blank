@@ -182,6 +182,30 @@ class DesktopLayoutTests(unittest.TestCase):
                                     tab.setCurrentIndex(original)
                         visit()
 
+                    # Test the actual sidebar, including wrapped custom labels,
+                    # 180px preference, and icon-only mode, not just page contents.
+                    from apollo_sidebar_button import SidebarButton
+                    old = win.sidebar_state.state()
+                    win.resize(1366, 768)
+                    for sidebar_width, collapsed in ((180, False), (220, False), (300, False), (180, True)):
+                        win.sidebar_state.apply(old["order"], old["hidden"],
+                            {"Gateway": "Advanced intelligence specialist gateway"},
+                            width=sidebar_width, collapsed=collapsed)
+                        win._refresh_sidebar()
+                        app.processEvents()
+                        verify(win.sidebar_frame, f"sidebar {sidebar_width} / {collapsed}")
+                        for button in win.sidebar_frame.findChildren(SidebarButton):
+                            if not button.isVisible() or collapsed:
+                                continue
+                            width = button.width() - 2 * button.PAD - button.ICON_WIDTH
+                            layout, text_height = button.text_layout(width)
+                            self.assertLessEqual(text_height, button.height() - 8,
+                                                 f"Sidebar text clipped: {button._title}")
+                    win.sidebar_state.apply(old["order"], old["hidden"],
+                        {"Gateway": old["labels"].get("Gateway", "")},
+                        width=old["width"], collapsed=old["collapsed"])
+                    win._refresh_sidebar()
+
                     for width, height in ((1366, 768), (900, 600)):
                         win.resize(width, height)
                         app.processEvents()
