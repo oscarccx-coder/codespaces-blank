@@ -1,3 +1,10 @@
+## 2026-12-22 — Personal desktop and live core wallpaper
+
+- Desktop now opens a personal shortcut canvas. Drag icons into open grid cells; dropping onto another icon swaps their positions. Ctrl+arrow keys move a focused shortcut, and double-click opens it.
+- Use All or search to find an app, then Add to desktop. Remove from desktop hides only that shortcut, not the installed module or existing sidebar pin. The separately saved desktop layout restores positions after a restart. Reset layout restores the starter shortcuts after confirmation.
+- The Speak core appears as a faded live wallpaper behind desktop shortcuts and the app catalogue, using the same observed activity and speech envelope as the main Speak Center. It has no independent microphone or inference session. Its slower, CPU-painted animation stops when hidden and respects Reduce motion.
+- Existing theme, taskbar, shortcuts drawer, module access controls and saved data remain unchanged. Native shortcut dragging, collision handling, save/reload, wallpaper activity forwarding and visibility have focused Qt coverage at normal and 125% display scaling.
+
 ## 2026-12-22 — Apollo Desktop workspace
 
 - New native Desktop with searchable application icons, list view, categories and pinned shortcuts. Core pages and installed UI-capable modules share the same launcher; unavailable modules lead to Modules management.
