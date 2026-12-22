@@ -1,3 +1,10 @@
+## 2026-12-22 — Apollo startup wordmark and continuous core handoff
+
+- The startup lettering is an original angular, chamfered vector wordmark instead of a generic system font. Each letter appears on its orbit, rolls clockwise off the ring and fades; no letters move into the centre or remain during the desktop reveal.
+- Startup and the normal live core now share the exact same renderer. The full core assembles during the sequence, then its centre, scale, viewport, ring angle, breathing, waveform and selected theme match the actual restored canvas before the workspace is revealed. The entire composed intro dissolves as one layer, avoiding duplicate rings and ghosted lettering over widgets. Desktop wallpaper retains its existing translucency.
+- The refined sequence lasts about 4.4 seconds; the original soft chime timing follows the glyph entrances and resolves before the reveal. The existing mute, reduced-motion, preview and skip controls remain unchanged.
+- Twenty-eight focused Qt tests pass at normal and 125% scaling. The extracted live renderer also matched the original pixel for pixel in the three canvas geometries in a separate offscreen comparison. Actual Windows playback and full application launch still require device-side confirmation.
+
 ## 2026-12-22 — Themed Apollo startup sequence
 
 - Apollo opens with a four-second native CPU-painted animation. The rings gently power up, the APOLLO letters appear one by one on the rotating orbit, settle in front of a signal trace, and dissolve into the existing live core on Desktop, Speak or Chat. Other restored applications are preserved without changing page.

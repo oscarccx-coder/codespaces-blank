@@ -14,8 +14,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPainter, QShortcut, QKeySequence
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QPushButton
-from apollo_startup import DURATION, StartupOverlay, startup_preferences, intro_enabled, startup_chime, paint_intro, core_destination
+from apollo_startup import DURATION, StartupOverlay, startup_preferences, intro_enabled, startup_chime, paint_intro, core_destination, orbit_glyph, handoff_pose, live_handoff, REVEAL_START, CHIME_DURATION, FrameBuffers
 from apollo_theme import Theme
+from apollo_core_activity import CoreActivity
 from apollo_home_core import ApolloCoreCanvas
 from apollo_theme_ui import AppearancePage
 
@@ -61,6 +62,58 @@ class StartupTests(unittest.TestCase):
         self.assertNotEqual(orbit, frame(1.7, Theme(text="#b082ff")))
         self.assertNotEqual(orbit, frame(1.7, Theme(glow="#ffbd55")))
         self.assertNotEqual(front, frame(2.8, Theme(wave="#ff5577")))
+
+    def test_wordmark_rolls_forward_and_fades_before_workspace_reveal(self):
+        for index in range(6):
+            a, opacity = orbit_glyph(index, 2.05)
+            b, end_opacity = orbit_glyph(index, REVEAL_START)
+            self.assertGreater(b,a)
+            self.assertGreater(opacity,.95)
+            self.assertEqual(end_opacity,0.)
+        self.assertLess(orbit_glyph(5,2.5)[1], orbit_glyph(0,2.5)[1])
+
+    def test_geometry_and_live_motion_match_before_reveal(self):
+        host = QWidget(); self.addCleanup(host.close)
+        host.resize(1200,800)
+        canvas = ApolloCoreCanvas(host)
+        canvas.setMinimumSize(0,0)
+        canvas.setGeometry(32,60,900,500)
+        canvas.show_side_labels = False
+        canvas.expanded = True
+        host.show()
+        canvas.timer.stop()
+        canvas.activity = CoreActivity("speaking","Speaking","Voice",.6,True)
+        canvas._phase = 2.13
+        canvas._ring_angle = 351.
+        canvas._elapsed = 10.
+        canvas._level = .6
+        overlay = StartupOverlay(host,target=lambda:canvas)
+        dest = live_handoff(canvas,overlay)
+        for t in (REVEAL_START,REVEAL_START+.3,DURATION):
+            pose,motion,glide = handoff_pose(host.width(),host.height(),t,dest)
+            self.assertEqual(pose,dest.geometry)
+            self.assertEqual(motion,dest.motion)
+            self.assertEqual(glide,1.)
+        # The fully aligned intro art must render exactly the same native core
+        # as the live canvas; the remaining fade is purely a single UI layer.
+        dpr = canvas.devicePixelRatioF()
+        frame = QImage(round(1200*dpr),round(800*dpr),QImage.Format_ARGB32_Premultiplied)
+        frame.setDevicePixelRatio(dpr)
+        frame.fill(Qt.transparent)
+        painter = QPainter(frame)
+        buffers = FrameBuffers()
+        paint_intro(painter,1200,800,REVEAL_START,Theme(),dest,buffers)
+        painter.end()
+        actual = canvas.grab().toImage().convertToFormat(QImage.Format_RGBA8888)
+        aligned = buffers.art.toImage().copy(round(32*dpr),round(60*dpr),
+                    actual.width(),actual.height()).convertToFormat(QImage.Format_RGBA8888)
+        self.assertEqual(actual.size(),aligned.size())
+        # Qt composites a transparent pixmap and an opaque widget with
+        # slightly different rounding. Allow at most a few 8-bit levels.
+        differences = [abs(a-b) for a,b in zip(bytes(actual.bits()),bytes(aligned.bits()))]
+        self.assertLessEqual(max(differences), 3)
+        self.assertLess(sum(differences)/len(differences), .02)
+        overlay.finish(notify=False)
 
     def test_actual_overlay_skip_resize_finish_and_no_fullscreen_shortcut(self):
         host = QWidget()
@@ -135,7 +188,7 @@ class StartupTests(unittest.TestCase):
             with wave.open(str(path), "rb") as handle:
                 self.assertEqual(handle.getnchannels(), 1)
                 self.assertEqual(handle.getsampwidth(), 2)
-                self.assertAlmostEqual(handle.getnframes()/handle.getframerate(), 3.25, places=3)
+                self.assertAlmostEqual(handle.getnframes()/handle.getframerate(), CHIME_DURATION, places=3)
                 samples = array.array("h", handle.readframes(handle.getnframes()))
             if sys.byteorder != "little":
                 samples.byteswap()
