@@ -557,12 +557,12 @@ class Module:
         return "OS-backed dual-pane File Manager contracts passed"
 
     def build_ui(self, parent=None, ui_context=None):
-        from PySide6.QtCore import Qt, QMimeData, QUrl
+        from PySide6.QtCore import Qt, QMimeData, QUrl, QSize
         from PySide6.QtGui import QDrag
         from PySide6.QtWidgets import (
             QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QComboBox, QLineEdit, QPushButton,
             QTreeWidget, QTreeWidgetItem, QTextEdit, QLabel, QMessageBox,
-            QInputDialog, QSplitter, QAbstractItemView, QFrame,
+            QInputDialog, QSplitter, QAbstractItemView, QFrame, QHeaderView,
         )
 
         MIME_TYPE = "application/x-apollo-file-items"
@@ -592,6 +592,17 @@ class Module:
                 super().__init__(parent)
                 self.pane_id = pane_id
                 self.setHeaderLabels(["Name", "Type", "Size", "Modified"])
+                # Keep filenames readable in a resized internal window; the
+                # smaller metadata columns take only their needed width.
+                header = self.header()
+                header.setStretchLastSection(False)
+                header.setMinimumSectionSize(48)
+                header.setResizeContentsPrecision(100)
+                header.setSectionResizeMode(0, QHeaderView.Stretch)
+                for column in (1, 2, 3):
+                    header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
+                self.setTextElideMode(Qt.ElideMiddle)
+                self.setUniformRowHeights(True)
                 self.setSelectionMode(QAbstractItemView.ExtendedSelection)
                 self.setDragEnabled(True)
                 self.setAcceptDrops(True)
@@ -896,10 +907,18 @@ class Module:
         editor = QTextEdit()
         editor_layout.addWidget(editor, 1)
 
-        vertical = QSplitter(Qt.Vertical)
+        class CompactVerticalSplitter(QSplitter):
+            def sizeHint(self):
+                # Give the actual panes a modest preferred height, allowing
+                # the surrounding file actions to fit in a normal window.
+                # The existing scroll host handles screens below minimum sizes.
+                hint = super().sizeHint()
+                return QSize(hint.width(), max(self.minimumSizeHint().height(), 375))
+
+        vertical = CompactVerticalSplitter(Qt.Vertical)
         vertical.addWidget(pane_splitter)
         vertical.addWidget(editor_host)
-        vertical.setSizes([650, 260])
+        vertical.setSizes([420, 150])
         outer.addWidget(vertical, 1)
 
         action_row = QGridLayout()
