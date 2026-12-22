@@ -93,6 +93,18 @@ class GatewayTests(unittest.TestCase):
         return IntelligenceGateway(self.local, self.ledger, routes or (self.route,),
                                    mode, fallback, self.key, self.factory)
 
+    def test_ledger_closes_connections_after_each_operation(self):
+        # Windows refuses to move a SQLite file with an open handle.
+        attempt = self.ledger.reserve(self.route, "science")
+        self.ledger.finish(attempt, True, 0.1)
+        self.ledger.score(self.route, "science")
+        self.ledger.history()
+        self.ledger.summary()
+        source = Path(self.ledger.path)
+        destination = source.with_name("closed.db")
+        source.rename(destination)
+        self.assertTrue(destination.exists())
+
     def test_default_local(self):
         self.assertEqual(self.gateway(Mode.LOCAL).consult(self.job)["message"]["content"], "local")
         self.factory.assert_not_called()

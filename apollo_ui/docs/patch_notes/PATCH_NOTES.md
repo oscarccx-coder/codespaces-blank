@@ -2,6 +2,7 @@
 
 - Settings > API Keys saves, replaces or removes an endpoint-specific API key directly in Windows Credential Manager without requiring keyring or pywin32. The provider selection is saved separately; no secret is written to configuration, logs or Git.
 - A saved-key status persists across restarts without exposing the API key. Gateway can save a pasted key and discover models in a single action; failed vault saves preserve masked input for retry and do not call the network.
+- Gateway usage database connections close promptly, avoiding locked files on Windows.
 - Credential changes invalidate model discovery and free-plan review. Invalid endpoints, missing credentials, rejected credentials and quota limits now have distinct actionable messages. Compatible old Windows vault entries are supported.
 
 ## 2026-12-22 — Readable sidebar and cloud specialist providers

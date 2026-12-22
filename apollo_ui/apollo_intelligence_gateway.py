@@ -1,4 +1,5 @@
 """Owner-gated, local-first specialist inference. No model output is executed here."""
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -318,14 +319,14 @@ class Ledger:
     """Private metadata only. Reserve attempts before network access, including failures."""
     def __init__(self, path):
         self.path = str(path)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS attempts(
                 id INTEGER PRIMARY KEY, route TEXT, category TEXT, started REAL,
                 ok INTEGER, latency REAL, tokens INTEGER)""")
 
     def reserve(self, route, category):
         route_id = hashlib.sha256((route.url + "|" + route.provider + "|" + route.model).encode()).hexdigest()
-        with sqlite3.connect(self.path, timeout=5) as db:
+        with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             used = db.execute("SELECT count(*) FROM attempts WHERE route=? AND started>?",
                               (route_id, time.time()-86400)).fetchone()[0]
@@ -335,23 +336,23 @@ class Ledger:
                               (route_id, category, time.time())).lastrowid
 
     def finish(self, attempt, ok, latency, tokens=None):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("UPDATE attempts SET ok=?,latency=?,tokens=? WHERE id=?",
                        (int(ok), latency, tokens, attempt))
 
     def score(self, route, category):
         route_id = hashlib.sha256((route.url + "|" + route.provider + "|" + route.model).encode()).hexdigest()
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             success, delay = db.execute("SELECT avg(ok),avg(latency) FROM attempts WHERE route=? AND category=?",
                                         (route_id, category)).fetchone()
         return (0.5 if success is None else success, -(delay or 0))
 
     def history(self, limit=100):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             return db.execute("SELECT category,started,ok,latency,tokens FROM attempts ORDER BY id DESC LIMIT ?", (max(1,min(500,int(limit))),)).fetchall()
 
     def summary(self):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             return db.execute("SELECT category,count(*),sum(ok),avg(latency),sum(tokens) FROM attempts GROUP BY category").fetchall()
 
 
