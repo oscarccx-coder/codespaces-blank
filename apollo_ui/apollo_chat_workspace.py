@@ -11,7 +11,7 @@ from PySide6.QtGui import QTextDocument, QTextCursor, QDesktopServices, QKeySequ
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QLineEdit, QPlainTextEdit, QTextBrowser, QComboBox, QCheckBox, QListWidget,
     QListWidgetItem, QSplitter, QTabWidget, QMenu, QFileDialog, QInputDialog,
-    QMessageBox, QApplication, QDialog, QGraphicsOpacityEffect)
+    QMessageBox, QApplication, QDialog, QGraphicsOpacityEffect, QSizePolicy)
 from apollo_home_core import ApolloChatCore
 
 from apollo_chat_store import ChatStore
@@ -107,6 +107,9 @@ class ScopedChatManager:
 class ChatWorkspace(QWidget):
     def __init__(self, owner, base_dir):
         super().__init__()
+        # Chat should occupy the viewport rather than request the transcript's
+        # preferred height; its own growing transcript already scrolls.
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         from apollo_idle_learning import install_tracker
         install_tracker()
         self.owner, self.base_dir = owner, Path(base_dir)
@@ -194,7 +197,7 @@ class ChatWorkspace(QWidget):
         nav.addWidget(self.show_archived)
         self.chats = QListWidget(); self.chats.setObjectName("apollo_chat_list")
         self.chats.itemClicked.connect(self._chat_selected); nav.addWidget(self.chats, 1)
-        self._button("Project instructions & sources", self.project_settings, nav)
+        self._button("Project instructions && sources", self.project_settings, nav)
         splitter.addWidget(navigation)
         centre = QWidget(); main = QVBoxLayout(centre); main.setContentsMargins(4, 0, 4, 0)
         top = QHBoxLayout()
@@ -600,6 +603,15 @@ class ChatWorkspace(QWidget):
     def toggle_navigation(self):
         self._nav_choice = not self.navigation.isVisible()
         self.navigation.setVisible(self._nav_choice)
+
+    def heightForWidth(self, width):
+        # The transcript/composer are individually scrollable. Use the minimum
+        # readable layout height here, not each editor's preferred height, so
+        # the Send row stays on screen at ordinary laptop resolutions.
+        layout = self.layout()
+        if layout is None:
+            return super().heightForWidth(width)
+        return max(self.minimumSizeHint().height(), layout.minimumHeightForWidth(width))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

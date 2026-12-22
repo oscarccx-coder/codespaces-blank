@@ -560,7 +560,7 @@ class Module:
         from PySide6.QtCore import Qt, QMimeData, QUrl
         from PySide6.QtGui import QDrag
         from PySide6.QtWidgets import (
-            QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QLineEdit, QPushButton,
+            QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QComboBox, QLineEdit, QPushButton,
             QTreeWidget, QTreeWidgetItem, QTextEdit, QLabel, QMessageBox,
             QInputDialog, QSplitter, QAbstractItemView, QFrame,
         )
@@ -832,7 +832,7 @@ class Module:
             layout = QVBoxLayout(frame)
             layout.setContentsMargins(10, 10, 10, 10)
 
-            head = QHBoxLayout()
+            head = QGridLayout()
             root_box = QComboBox()
             root_box.addItems(list(self.roots))
             root_box.setCurrentText(initial_root)
@@ -841,10 +841,11 @@ class Module:
             up_button = QPushButton("↑")
             up_button.setToolTip("Up one folder")
             refresh_button = QPushButton("Refresh")
-            head.addWidget(root_box)
-            head.addWidget(path_box, 1)
-            head.addWidget(up_button)
-            head.addWidget(refresh_button)
+            head.addWidget(root_box, 0, 0)
+            head.addWidget(up_button, 0, 1)
+            head.addWidget(refresh_button, 0, 2)
+            head.addWidget(path_box, 1, 0, 1, 3)
+            head.setColumnStretch(0, 1)
             layout.addLayout(head)
 
             where = QLabel()
@@ -901,7 +902,7 @@ class Module:
         vertical.setSizes([650, 260])
         outer.addWidget(vertical, 1)
 
-        action_row = QHBoxLayout()
+        action_row = QGridLayout()
         move_left = QPushButton("← Move to Left")
         move_right = QPushButton("Move to Right →")
         copy_left = QPushButton("← Copy to Left")
@@ -911,11 +912,11 @@ class Module:
         trash = QPushButton("Trash")
         reveal = QPushButton("Reveal in Explorer")
         scan = QPushButton("Scan Misplaced")
-        for button in (
+        for index, button in enumerate((
             move_left, move_right, copy_left, copy_right,
             new_folder, rename, trash, reveal, scan,
-        ):
-            action_row.addWidget(button)
+        )):
+            action_row.addWidget(button, index // 3, index % 3)
         outer.addLayout(action_row)
         outer.addWidget(status)
 

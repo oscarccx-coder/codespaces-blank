@@ -961,6 +961,22 @@ class ModuleManager:
         with self._lock:
             return self._loaded.get(module_id)
 
+    def try_ui_records(self, *module_ids):
+        """Snapshot read-only display metadata without waiting on a running tool.
+
+        Never use this snapshot to authorize or invoke capabilities; normal
+        execution still checks the live records under the manager lock.
+        """
+        if not self._lock.acquire(blocking=False):
+            return None
+        try:
+            keys = module_ids or tuple(self._loaded)
+            return {key: {"enabled": bool(record.get("enabled")),
+                          "instance": record.get("instance")}
+                    for key in keys if (record := self._loaded.get(key)) is not None}
+        finally:
+            self._lock.release()
+
     def get_pending(self, module_id):
         with self._lock:
             return self._pending.get(module_id)

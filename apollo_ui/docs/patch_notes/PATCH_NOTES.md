@@ -1,3 +1,12 @@
+## 2026-12-22 — Hybrid cloud readiness and desktop quality audit (candidate)
+
+- Keep AI inference/XTTS optional on a private server while the Windows interface and runtime data stay local; the owner explicitly approves remote requests. No server has been purchased or deployed.
+- Core forms and dense module tabs scroll rather than reducing controls below their useful sizes. Settings, System, Workshop, Modules, Files, Growth Lab, Foundry and Voice Center received layout corrections; Circuit Lab now opens and its split-screen window scrolls.
+- Model/connection and NVIDIA telemetry run in single-flight background probes; idle display polling stops when panels are hidden; visual activity reads nonblocking module snapshots.
+- Added real offscreen Qt desktop regression coverage, including compact and normal windows, nested tabs and display scaling. Existing XTTS tests compare actual Windows file identity, not alternate path spellings.
+- Updated stale tests for the current voice persona, adjustable XTTS splitting, private installer and signed/Git update controls. Full Windows hardware, actual GPU inference, remote voice and interactive device checks remain deployment acceptance tasks.
+- See `docs/architecture/DESKTOP_QUALITY_AUDIT.md` and `docs/architecture/HYBRID_CLOUD_AND_SELF_UPGRADE.md`.
+
 ## 2026-11-13 — Animated Chat core and local wake word
 
 - Chat keeps the green animated core above the conversation; opening Chat shrinks the core into its header as the transcript fades in.

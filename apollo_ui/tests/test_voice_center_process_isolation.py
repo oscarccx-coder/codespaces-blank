@@ -15,9 +15,11 @@ assert 'importlib.util.find_spec' in VOICE
 assert 'APOLLO_XTTS_JSON ' in WORKER
 assert 'torch.set_num_threads' in WORKER
 assert 'torch.inference_mode' in WORKER
-assert 'enable_text_splitting=False' in WORKER
-assert 'gpt_max_text_tokens' in WORKER
-assert 'conditioning_cache' in WORKER
+# The worker now exposes configurable sentence splitting (default enabled).
+# test_xtts_gpu_routing exercises explicit False through actual FakeModel inference.
+assert 'enable_text_splitting=bool(tuning.get("enable_text_splitting", True))' in WORKER
+assert 'self._voice_cache.clear()' in WORKER
+assert 'self._voice_cache[key] = cond' in WORKER
 assert '_imprint_active_cache' in TTS
 assert 'ApolloVoiceList' in TTS
 assert 'Voice Control & Selection' in CENTER

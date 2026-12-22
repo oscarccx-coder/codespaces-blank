@@ -38,7 +38,7 @@ class TestRemoteXTTS(unittest.TestCase):
         self.assertTrue(result["saved"])
         self.assertEqual(result["backend"],"xtts_private_server")
         self.assertTrue(output.is_file())
-        self.assertEqual(Path(self.calls[0]["reference"]),self.root/"reference.wav")
+        self.assertTrue(Path(self.calls[0]["reference"]).samefile(self.root/"reference.wav"))
         self.assertEqual(self.calls[0]["device"],"cuda")
         self.assertNotIn("volume_db",self.calls[0]["tuning"])
         self.assertFalse(Path(self.calls[0]["output_path"]).exists())

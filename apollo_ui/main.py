@@ -42,6 +42,8 @@ from apollo_core_activity import resolve_activity
 from apollo_home_core import ApolloSpeakCore
 from apollo_theme import Theme
 from apollo_theme_ui import AppearancePage, ThemeController
+from apollo_ui_layout import scroll_page, wrap_long_labels
+from apollo_ui_probe import UiProbe
 from apollo_chat_voice import ChatWakeController
 
 
@@ -285,7 +287,7 @@ def label(text, size=13, color="#d9f5ef", bold=False):
     f = QFont("Segoe UI", size)
     f.setBold(bold)
     w.setFont(f)
-    w.setStyleSheet(f"color: {color};")
+    w.setStyleSheet(f"color: {color}; font-size: {max(10, size)}pt; font-weight: {700 if bold else 400};")
     w.setWordWrap(True)
     return w
 
@@ -686,6 +688,12 @@ class ApolloWindow(QMainWindow):
         # This removes the QThread destruction/lifecycle failure mode entirely.
         self.thread_pool = QThreadPool(self)
         self.thread_pool.setMaxThreadCount(2)
+        self.status_probe = UiProbe(self)
+        self.status_probe.result.connect(self._apply_status_probe)
+        self.gpu_probe = UiProbe(self)
+        self.gpu_probe.result.connect(self._apply_gpu_probe)
+        self.model_selector_probe = UiProbe(self)
+        self.model_selector_probe.result.connect(self._apply_model_selector_probe)
 
         self.setWindowTitle("Apollo")
         self._startup_centre_pending = True
@@ -731,7 +739,7 @@ class ApolloWindow(QMainWindow):
         self.neural_progress_timer.timeout.connect(self.refresh_neural_status)
 
         self.gpu_timer = QTimer(self)
-        self.gpu_timer.setInterval(2000)
+        self.gpu_timer.setInterval(4000)
         self.gpu_timer.timeout.connect(self.refresh_gpu_status)
         self.gpu_timer.start()
         self._setup_timer()
@@ -1114,16 +1122,16 @@ class ApolloWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.pages = {}
 
-        self.pages["Hub"] = self._build_hub()
-        self.pages["Chat"] = self._build_chat()
-        self.pages["Speak"] = self._build_speak()
-        self.pages["Medical"] = self._build_medical()
-        self.pages["Train"] = self._build_train()
-        self.pages["Web"] = self._build_web()
-        self.pages["Coding"] = self._build_coding()
-        self.pages["Modules"] = self._build_modules()
-        self.pages["System"] = self._build_system()
-        self.pages["Memory"] = self._build_memory()
+        self.pages["Hub"] = scroll_page(self._build_hub())
+        self.pages["Chat"] = scroll_page(self._build_chat())
+        self.pages["Speak"] = scroll_page(self._build_speak())
+        self.pages["Medical"] = scroll_page(self._build_medical())
+        self.pages["Train"] = scroll_page(self._build_train())
+        self.pages["Web"] = scroll_page(self._build_web())
+        self.pages["Coding"] = scroll_page(self._build_coding())
+        self.pages["Modules"] = scroll_page(self._build_modules())
+        self.pages["System"] = scroll_page(self._build_system())
+        self.pages["Memory"] = scroll_page(self._build_memory())
         self.pages["Settings"] = self._build_settings()
         self.pages["Gateway"] = GatewayPage(BASE_DIR, APOLLO_CONFIG.load)
 
@@ -1397,6 +1405,9 @@ class ApolloWindow(QMainWindow):
 
         self.online_dot = QLabel("●")
         self.online_text = QLabel("Apollo status...")
+        self.online_text.setWordWrap(True)
+        self.online_text.setMinimumWidth(100)
+        self.online_text.setMaximumWidth(190)
         self.online_text.setStyleSheet("color: #8be6d4;")
         h.addSpacing(14)
         h.addWidget(self.online_dot)
@@ -1438,6 +1449,9 @@ class ApolloWindow(QMainWindow):
         if name == "Speak" and previous == "Chat" and hasattr(self, "chat_workspace"):
             self.home_core.canvas.copy_motion_from(self.chat_workspace.core_header.canvas)
         self.stack.setCurrentWidget(widget)
+        if name == "System" and hasattr(self, "system_jobs_timer"):
+            self.refresh_gpu_status()
+            self.refresh_job_history()
         self.speak_fullscreen_shortcut.setEnabled(name == "Speak")
         for n, b in self.nav_buttons.items():
             b.setChecked(n == name)
@@ -1788,9 +1802,15 @@ class ApolloWindow(QMainWindow):
         chat_visible = chat_core is not None and chat_core.isVisible()
         if not (home_visible or chat_visible or self.chat_wake.enabled):
             return
+        records = self.module_manager.try_ui_records("text_to_speech", "voice_imprint_trainer", "voice_agent")
+        fresh = records is not None
+        if fresh:
+            self._visual_voice_records = records
+        else:
+            records = getattr(self, "_visual_voice_records", {})
         speech = {}
         for module_id in ("text_to_speech", "voice_imprint_trainer"):
-            record = self.module_manager.get_module(module_id)
+            record = records.get(module_id)
             instance = record.get("instance") if record and record.get("enabled") else None
             if instance is None:
                 continue
@@ -1815,7 +1835,12 @@ class ApolloWindow(QMainWindow):
                 speech["level_available"] = playback.get("level_available", False)
         if self.speech_task is not None and not speech.get("playing"):
             speech["generating"] = True
-        self.chat_wake.pump(speech)
+        if fresh:
+            self.chat_wake.pump(speech, voice_record=records.get("voice_agent"))
+        elif self.chat_wake.enabled:
+            # A running tool owns the manager lock. Remain responsive and
+            # pause capture until the live voice record can be rechecked.
+            self.chat_wake.pause()
         tool = getattr(workspace, "active_core_tool", "") if workspace is not None else self._core_tool
         error, expires = self._core_error
         activity = resolve_activity(
@@ -1825,7 +1850,8 @@ class ApolloWindow(QMainWindow):
         )
         if home_visible: self.home_core.set_activity(activity)
         if chat_visible: chat_core.set_activity(activity)
-        available = self._speech_module_ready()
+        record = records.get("text_to_speech")
+        available = bool(fresh and record and record.get("enabled") and record.get("instance") is not None)
         temporary = workspace is not None and workspace.session_store.temporary
         self.home_core.set_voice(self.speech_muted, available and not temporary, self.stt_task is not None)
         if home_visible and hasattr(self.home_core, "draft") and workspace is not None:
@@ -4438,16 +4464,6 @@ class ApolloWindow(QMainWindow):
         except Exception:
             pass
 
-        try:
-            min_hint = widget.minimumSizeHint()
-            target_height = max(460, int(min_hint.height()))
-            widget.setMinimumHeight(min(target_height, 1600))
-        except Exception:
-            try:
-                widget.setMinimumHeight(max(widget.minimumHeight(), 460))
-            except Exception:
-                pass
-
         return widget
 
     def _wrap_module_ui_for_host(self, widget):
@@ -4456,6 +4472,7 @@ class ApolloWindow(QMainWindow):
             return None
 
         self._stabilize_module_ui_controls(widget)
+        wrap_long_labels(widget)
 
         host = QScrollArea()
         host.setObjectName("moduleAppScrollHost")
@@ -4464,6 +4481,10 @@ class ApolloWindow(QMainWindow):
         host.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         host.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         host.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        layout = widget.layout()
+        if layout is not None:
+            from PySide6.QtWidgets import QLayout
+            layout.setSizeConstraint(QLayout.SetMinimumSize)
         host.setWidget(widget)
         return host
 
@@ -5934,12 +5955,15 @@ class ApolloWindow(QMainWindow):
 
         self.system_jobs_timer = QTimer(self)
         self.system_jobs_timer.setInterval(4000)
-        self.system_jobs_timer.timeout.connect(self.refresh_job_history)
+        self.system_jobs_timer.timeout.connect(self._refresh_visible_jobs)
         self.system_jobs_timer.start()
         self.refresh_job_history()
-        self.refresh_gpu_status()
 
         return page
+
+    def _refresh_visible_jobs(self):
+        if self._current_page_key() == "System" and not self.isMinimized():
+            self.refresh_job_history()
 
     def refresh_job_history(self):
         if not hasattr(self, "system_job_list"):
@@ -5951,6 +5975,9 @@ class ApolloWindow(QMainWindow):
         except Exception as exc:
             self.system_job_details.setText(f"Job history unavailable: {exc}")
             return
+        if rows == getattr(self, "_last_job_rows", None):
+            return
+        self._last_job_rows = rows
         self.system_job_list.blockSignals(True)
         self.system_job_list.clear()
         for row in rows:
@@ -6032,27 +6059,30 @@ class ApolloWindow(QMainWindow):
             self.hub_memory.setText("No memories stored yet.")
 
     def refresh_gpu_status(self):
-        if not hasattr(self, "gpu_name_label"):
+        if (self._closing or self._current_page_key() != "System"
+                or self.isMinimized() or not hasattr(self, "gpu_name_label")):
             return
+        records = self.module_manager.try_ui_records("gpu_monitor")
+        if records is None:
+            return
+        record = records.get("gpu_monitor")
+        instance = record.get("instance") if record and record.get("enabled") else None
+        if instance is None:
+            self.gpu_name_label.setText("GPU Monitor module unavailable or disabled")
+            return
+        self.gpu_probe.start(instance, instance._status)
 
+    @Slot(object, object, object)
+    def _apply_gpu_probe(self, instance, status, error):
+        if self._closing:
+            return
+        records = self.module_manager.try_ui_records("gpu_monitor")
+        if records is None or records.get("gpu_monitor", {}).get("instance") is not instance:
+            return
+        if error:
+            self.gpu_name_label.setText(f"GPU Monitor unavailable: {error}")
+            return
         try:
-            record = self.module_manager.get_module("gpu_monitor")
-            if (
-                not record
-                or not record.get("enabled")
-                or record.get("instance") is None
-            ):
-                self.gpu_name_label.setText(
-                    "GPU Monitor module unavailable or disabled"
-                )
-                return
-
-            status = self.module_manager.execute(
-                "gpu_monitor",
-                "gpu_status",
-                {},
-            )
-
             gpus = status.get("gpus", [])
             if not gpus:
                 self.gpu_name_label.setText(
@@ -6170,7 +6200,7 @@ class ApolloWindow(QMainWindow):
         )
 
         save = QPushButton(
-            "Save Settings & Model"
+            "Save Settings && Model"
         )
         save.clicked.connect(
             self.save_settings
@@ -6368,6 +6398,8 @@ class ApolloWindow(QMainWindow):
             self._build_apps()
         )
 
+        self.settings_general_tab = scroll_page(self.settings_general_tab)
+        self.settings_apps_tab = scroll_page(self.settings_apps_tab)
         self.settings_tabs.addTab(
             self.settings_general_tab,
             "General",
@@ -6415,7 +6447,7 @@ class ApolloWindow(QMainWindow):
             "Apollo's memories, voice profiles and projects.",
             11, "#a5d1c8"
         ))
-        open_setup = QPushButton("Open Setup & Recovery")
+        open_setup = QPushButton("Open Setup && Recovery")
         open_setup.clicked.connect(self.open_setup_centre)
         setup_layout.addWidget(open_setup)
         open_gateway = QPushButton("Intelligence Gateway setup and diagnostics")
@@ -6424,7 +6456,7 @@ class ApolloWindow(QMainWindow):
         setup_layout.addStretch()
         self.settings_tabs.addTab(self.settings_setup_tab, "Setup & Recovery")
 
-        self.settings_tabs.addTab(AppearancePage(self.theme_controller.theme, self._apply_appearance), "Appearance")
+        self.settings_tabs.addTab(scroll_page(AppearancePage(self.theme_controller.theme, self._apply_appearance)), "Appearance")
 
         self.settings_tabs.currentChanged.connect(
             self._settings_tab_changed
@@ -6562,16 +6594,23 @@ class ApolloWindow(QMainWindow):
             ),
         )
 
-        try:
-            models = test_client.models()
-        except Exception as exc:
-            self.setting_model_status.setText(
-                "Could not read Ollama models: "
-                + str(exc)
-            )
-            return
+        endpoint = test_client.base_url
+        if self.model_selector_probe.start(endpoint, test_client.models):
+            self.setting_model_status.setText("Checking installed models…")
 
-        current = configured
+    @Slot(object, object, object)
+    def _apply_model_selector_probe(self, endpoint, models, error):
+        if self._closing:
+            return
+        current_endpoint = (self.setting_url.text().strip() or self.config["ollama_url"]).rstrip("/")
+        if endpoint != current_endpoint:
+            self.setting_model_status.setText("Endpoint changed. Refresh Installed Models again.")
+            return
+        if error:
+            self.setting_model_status.setText("Could not read Ollama models: " + str(error))
+            return
+        # Keep any model choice the owner made while the query was running.
+        current = self.setting_model.currentText().strip() or str(self.config.get("model", ""))
 
         self.setting_model.blockSignals(
             True
@@ -6784,15 +6823,44 @@ class ApolloWindow(QMainWindow):
             bar.setValue(ram)
 
     def refresh_status(self):
-        running = self.client.is_running()
+        if self._closing or self.isMinimized():
+            return
+        client = self.client
+        records = self.module_manager.try_ui_records()
+        if records is not None:
+            self._last_active_module_count = sum(
+                bool(r.get("enabled") and r.get("instance") is not None) for r in records.values())
+        active = getattr(self, "_last_active_module_count", 0)
+
+        def probe():
+            try:
+                models = client.models()
+                running = True
+            except Exception:
+                models = []
+                running = False
+            model = client.model
+            if running and not client.strict_model and models and model not in models:
+                model = models[0]
+            return running, model, active
+
+        self.status_probe.start(client, probe)
+
+    @Slot(object, object, object)
+    def _apply_status_probe(self, client, result, error):
+        if self._closing:
+            return
+        if client is not self.client:
+            self.refresh_status()
+            return
+        if result is None:
+            self.online_text.setText("Status unavailable")
+            return
+        running, model, active_count = result
 
         if running:
             self.online_dot.setStyleSheet("color:#4cff9b;")
             self.online_text.setText("Apollo Online")
-            try:
-                model = self.client.best_model()
-            except Exception:
-                model = self.config["model"]
 
             configured_model = str(
                 self.config.get(
@@ -6821,11 +6889,11 @@ class ApolloWindow(QMainWindow):
             self.sys_ollama.setText("Ollama: online")
 
             status_items = [
-                "●  Local model online",
+                "●  Configured model endpoint online",
                 "●  Memory synced locally",
                 "●  Approval-first design",
-                f"●  {sum(1 for m in self.module_manager.list_modules() if m.get('enabled') and m.get('loaded'))} modules active",
-                "●  Privacy by design",
+                f"●  {active_count} modules active",
+                "●  Remote endpoints receive inference context",
             ]
         else:
             self.online_dot.setStyleSheet("color:#ff6969;")
@@ -6838,10 +6906,14 @@ class ApolloWindow(QMainWindow):
             status_items = [
                 "●  Ollama offline",
                 "●  Memory available locally",
-                f"●  {sum(1 for m in self.module_manager.list_modules() if m.get('enabled') and m.get('loaded'))} modules active",
+                f"●  {active_count} modules active",
                 "●  Start Ollama to chat",
             ]
 
+        status_key = (running, tuple(status_items))
+        if getattr(self, "_last_hub_status", None) == status_key:
+            return
+        self._last_hub_status = status_key
         while self.hub_status_list.count():
             item = self.hub_status_list.takeAt(0)
             if item.widget():
@@ -6869,6 +6941,9 @@ class ApolloWindow(QMainWindow):
             return
         self._closing = True
         self.core_activity_timer.stop()
+        self.status_probe.stop()
+        self.gpu_probe.stop()
+        self.model_selector_probe.stop()
         self.chat_wake.close()
         # Persist UI and stop speech/background work before shutdown.
         try:

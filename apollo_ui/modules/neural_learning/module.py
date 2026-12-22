@@ -650,10 +650,8 @@ class Module:
             except Exception as exc:
                 QMessageBox.warning(page, "Neural Learning", str(exc))
 
-        timer = QTimer(page)
-        timer.setInterval(250)
-        timer.timeout.connect(show_status)
-        timer.start()
+        from apollo_ui_probe import VisiblePoll
+        VisiblePoll(page, 500, show_status)
         add_btn.clicked.connect(add_example)
         train_btn.clicked.connect(train)
         predict_btn.clicked.connect(predict)

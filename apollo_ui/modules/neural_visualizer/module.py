@@ -627,10 +627,8 @@ class Module:
         if self._latest_revision == 0:
             self.observe_text(self._latest_text)
 
-        timer = QTimer(frame)
-        timer.setInterval(350)
-        timer.timeout.connect(refresh)
-        timer.start()
+        from apollo_ui_probe import VisiblePoll
+        VisiblePoll(frame, 350, refresh)
         refresh()
 
         return frame
@@ -1281,12 +1279,8 @@ class Module:
             refresh_status
         )
 
-        timer = QTimer(page)
-        timer.setInterval(2000)
-        timer.timeout.connect(
-            refresh_status
-        )
-        timer.start()
+        from apollo_ui_probe import VisiblePoll
+        VisiblePoll(page, 2000, refresh_status)
 
         refresh_status()
 

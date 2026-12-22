@@ -114,8 +114,9 @@ class FriendlyWindowsUITests(unittest.TestCase):
         panel = module.build_ui()
         self.addCleanup(panel.close)
         buttons = {b.text(): b for b in panel.findChildren(QPushButton)}
-        self.assertIn("Update Apollo", buttons)
-        self.assertIn("Check only", buttons)
+        self.assertIn("Update Apollo (Signed)", buttons)
+        self.assertIn("Check signed releases", buttons)
+        self.assertIn("Install Git source (no release)", buttons)
         progress = panel.findChildren(QProgressBar)
         self.assertEqual(len(progress), 1)
         self.assertFalse(progress[0].isVisible())
