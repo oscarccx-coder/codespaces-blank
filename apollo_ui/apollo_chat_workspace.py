@@ -850,8 +850,16 @@ class ChatWorkspace(QWidget):
     def _action(self, name, message_id, label):
         return f'<a style="color:#87cfbf;text-decoration:none" href="apollo://{name}/{message_id}?token={self._action_token}">{label}</a>'
 
+    def desktop_preview(self):
+        # A bounded, in-memory projection of the existing chat. No additional
+        # conversation, DB polling, model request or saved widget transcript.
+        return [(role, (self.current_text if self.busy and ident == self.answer_id
+                         else content)[-4000:]) for ident, role, content in
+                getattr(self, "_desktop_recent", ())]
+
     def render(self):
         messages = self.session_store.messages(self.chat_id)
+        self._desktop_recent = [(m["id"], m["role"], m["content"][-4000:]) for m in messages[-6:]]
         self._action_token = secrets.token_hex(16)
         chunks = []
         for message in messages:

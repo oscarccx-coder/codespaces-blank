@@ -46,6 +46,7 @@ from apollo_speak_models import SpeakModelControls
 from apollo_theme import Theme
 from apollo_theme_ui import AppearancePage, ThemeController
 from apollo_ui_layout import scroll_page, wrap_long_labels
+from apollo_desktop_dock import DesktopDockHost
 from apollo_desktop import DesktopPage, DesktopTaskbar, DESKTOP_STYLE, normalize_taskbar_edge
 from apollo_ui_probe import UiProbe
 from apollo_chat_voice import ChatWakeController
@@ -706,6 +707,7 @@ class ApolloWindow(QMainWindow):
         self._startup_centre_pending = True
         self._speak_was_maximized = False
         self._desktop_taskbar_edge = normalize_taskbar_edge(self.ui_state.get("desktop_taskbar_edge"))
+        self._desktop_auto_hide = self.ui_state.get("desktop_auto_hide", True) is not False
         self._desktop_fullscreen_preferred = self.ui_state.get("desktop_fullscreen", True) is not False
         self.setMinimumSize(900, 600)
         saved_window = self.ui_state.get("window", {})
@@ -856,6 +858,7 @@ class ApolloWindow(QMainWindow):
         state = {
             "version": 2,
             "desktop_taskbar_edge": self._desktop_taskbar_edge,
+            "desktop_auto_hide": self._desktop_auto_hide,
             "desktop_fullscreen": self._desktop_fullscreen_preferred,
             "current_page": self._current_page_key(),
             "settings_tab": (
@@ -1090,14 +1093,9 @@ class ApolloWindow(QMainWindow):
 
         root.addWidget(self._build_sidebar())
 
-        dock_host = QWidget()
-        self.desktop_dock_layout = QGridLayout(dock_host)
-        self.desktop_dock_layout.setContentsMargins(0, 0, 0, 0)
-        self.desktop_dock_layout.setSpacing(0)
-        self.desktop_dock_layout.setRowStretch(1, 1)
-        self.desktop_dock_layout.setColumnStretch(1, 1)
+        dock_host = self.desktop_dock_host = DesktopDockHost()
         right = QWidget()
-        right_layout = QVBoxLayout(right)
+        right_layout = self.workspace_content_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(18, 14, 18, 14)
         right_layout.setSpacing(12)
 
@@ -1128,6 +1126,9 @@ class ApolloWindow(QMainWindow):
         self.desktop_page.manage_requested.connect(lambda: self.switch_page("Modules"))
         self.desktop_page.pin_requested.connect(self._toggle_desktop_pin)
         self.desktop_page.refresh_requested.connect(self._refresh_desktop_catalog)
+        self.desktop_page.bind_chat(self.chat_workspace, lambda: self.switch_page("Chat"),
+                                    self.send_chat, lambda: self.stt_task is not None or self.chat_wake.capturing)
+        self.desktop_page.mode_changed.connect(lambda _: self._sync_desktop_chrome(self._current_page_key()))
         self.pages["Apps"] = self.desktop_page
 
         for name in [
@@ -1139,26 +1140,46 @@ class ApolloWindow(QMainWindow):
         right_layout.addWidget(self.stack, 1)
         self.desktop_taskbar = DesktopTaskbar(edge=self._desktop_taskbar_edge)
         self.desktop_taskbar.activated.connect(self._activate_desktop_key)
+        self.desktop_taskbar.catalog_requested.connect(self._show_desktop_catalog)
+        self.desktop_taskbar.widget_requested.connect(self._set_desktop_widget)
+        self.desktop_taskbar.auto_hide_requested.connect(self._set_desktop_auto_hide)
+        self.desktop_page.widget_visibility_changed.connect(
+            lambda key, visible: self.desktop_taskbar.widget_actions[key].setChecked(visible))
+        for key, action in self.desktop_taskbar.widget_actions.items():
+            action.setChecked(self.desktop_page.widget_preferences.values[key][0])
         self.desktop_taskbar.close_requested.connect(self._close_desktop_view)
         self.desktop_taskbar.favourites_requested.connect(self._toggle_desktop_shortcuts)
         self.desktop_taskbar.edge_requested.connect(self._set_desktop_taskbar_edge)
         self.desktop_taskbar.fullscreen_requested.connect(self._toggle_desktop_fullscreen)
         self.desktop_taskbar.quit_requested.connect(self.close)
-        self.desktop_dock_layout.addWidget(right, 1, 1)
+        dock_host.attach(right, self.desktop_taskbar)
+        dock_host.set_auto_hide(self._desktop_auto_hide)
         self._set_desktop_taskbar_edge(self._desktop_taskbar_edge, save=False)
         root.addWidget(dock_host, 1)
         self.desktop_fullscreen_shortcut = QShortcut(QKeySequence("F11"), self)
         self.desktop_fullscreen_shortcut.activated.connect(self._toggle_desktop_fullscreen)
         self.desktop_fullscreen_shortcut.setEnabled(False)
+        self.desktop_dock_shortcut = QShortcut(QKeySequence("F10"), self)
+        self.desktop_dock_shortcut.activated.connect(lambda: dock_host.reveal(keyboard=True))
+
+    def _show_desktop_catalog(self):
+        self.switch_page("Apps")
+        self.desktop_page.show_catalog()
+
+    def _set_desktop_widget(self, key, enabled):
+        self.switch_page("Apps")
+        self.desktop_page.show_desktop()
+        self.desktop_page.set_widget_enabled(key, enabled)
+
+    def _set_desktop_auto_hide(self, enabled):
+        self._desktop_auto_hide = bool(enabled)
+        self.desktop_dock_host.set_auto_hide(enabled)
+        self._queue_ui_state_save()
 
     def _set_desktop_taskbar_edge(self, edge, *, save=True):
         edge = normalize_taskbar_edge(edge)
         self._desktop_taskbar_edge = edge
-        positions = {"left": (1, 0), "right": (1, 2), "top": (0, 1), "bottom": (2, 1)}
-        self.desktop_dock_layout.removeWidget(self.desktop_taskbar)
-        self.desktop_taskbar.set_edge(edge)
-        row, col = positions[edge]
-        self.desktop_dock_layout.addWidget(self.desktop_taskbar, row, col)
+        self.desktop_dock_host.set_edge(edge)
         if save:
             self._queue_ui_state_save()
 
@@ -1187,6 +1208,8 @@ class ApolloWindow(QMainWindow):
             self.open_module_app(key.split("::", 1)[1], exact=True)
         else:
             self.switch_page(key)
+            if key == "Apps":
+                self.desktop_page.show_desktop()
 
     def _refresh_desktop_catalog(self):
         if hasattr(self, "desktop_page"):
@@ -1210,10 +1233,13 @@ class ApolloWindow(QMainWindow):
         self.sidebar_frame.setVisible(visible)
         self.desktop_taskbar.favourites.setChecked(visible)
         self.desktop_taskbar.favourites.setEnabled(name != "Speak")
-        self.desktop_taskbar.setVisible(name != "Speak")
+        self.desktop_dock_host.set_active(name != "Speak")
+        clean = name == "Apps" and self.desktop_page._board_active
+        self.workspace_content_layout.setContentsMargins(*((0, 0, 0, 0) if clean else (18, 14, 18, 14)))
+        self.workspace_content_layout.setSpacing(0 if clean else 12)
         # Chat already has a composer; the taskbar replaces its redundant top
         # ask field so the conversation keeps its previous vertical space.
-        self.topbar.setVisible(name != "Chat" and not (name in ("Speak", "Apps") and self.isFullScreen()))
+        self.topbar.setVisible(name not in ("Chat", "Apps") and not (name == "Speak" and self.isFullScreen()))
         self.desktop_taskbar.set_fullscreen(self.isFullScreen())
         title = self.sidebar_state.display_label(name, self.sidebar_default_labels.get(name, name))
         self.desktop_taskbar.select(name, title)

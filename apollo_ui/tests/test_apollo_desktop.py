@@ -11,11 +11,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt, QPoint
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QWidget, QStackedWidget, QLineEdit, QVBoxLayout, QGridLayout, QMainWindow
+from PySide6.QtWidgets import QApplication, QWidget, QStackedWidget, QLineEdit, QVBoxLayout, QGridLayout, QMainWindow, QCheckBox, QLabel, QPlainTextEdit
 from apollo_desktop import (DesktopPage, DesktopTaskbar, DESKTOP_STYLE, desktop_entries,
                             matching_entries, normalize_taskbar_edge)
 from apollo_module_catalog import main_app_for
 from apollo_desktop_layout import DesktopLayoutStore
+from apollo_desktop_dock import DesktopDockHost
+from apollo_desktop_widgets import WidgetPreferences
 from apollo_desktop_board import CELL
 from apollo_core_activity import CoreActivity, resolve_activity
 
@@ -261,17 +263,16 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(normalize_taskbar_edge("invalid"), "left")
 
     def test_all_dock_edges_keep_compact_desktop_usable(self):
-        host = QWidget()
+        host = DesktopDockHost()
         self.addCleanup(host.close)
-        grid = QGridLayout(host)
-        grid.setRowStretch(1, 1)
-        grid.setColumnStretch(1, 1)
         page = DesktopPage(lambda _: False)
         page.set_catalog(CATALOG)
         bar = DesktopTaskbar()
-        grid.addWidget(page, 1, 1)
+        host.attach(page, bar)
+        host.set_active(True)
+        host.set_auto_hide(False)
         host.setStyleSheet(DESKTOP_STYLE)
-        owner = SimpleNamespace(desktop_taskbar=bar, desktop_dock_layout=grid, _queue_ui_state_save=Mock())
+        owner = SimpleNamespace(desktop_dock_host=host, _queue_ui_state_save=Mock())
         place = window_method("_set_desktop_taskbar_edge", normalize_taskbar_edge=normalize_taskbar_edge)
         for edge in ("left", "right", "top", "bottom"):
             place(owner, edge)
@@ -281,9 +282,136 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(owner._desktop_taskbar_edge, edge)
             self.assertEqual((host.width(), host.height()), (900, 600))
             self.assertGreater(page.width(), 600)
-            self.assertGreaterEqual(page.open_button.height(), 38)
             self.assertGreater(page.board_scroll.viewport().height(), 50)
+            self.assertTrue(bar.isVisible())
         self.assertEqual(owner._queue_ui_state_save.call_count, 4)
+
+    def test_auto_hide_overlay_no_desktop_reflow(self):
+        host = DesktopDockHost()
+        self.addCleanup(host.close)
+        page = DesktopPage(lambda _: False)
+        bar = DesktopTaskbar()
+        host.attach(page, bar)
+        host.set_active(True)
+        host.resize(1000, 700)
+        host.show()
+        self.app.processEvents()
+        host.timer.stop()
+        for edge, point in (("left", QPoint(2, 350)), ("right", QPoint(997, 350)),
+                            ("top", QPoint(500, 2)), ("bottom", QPoint(500, 697))):
+            host.set_edge(edge)
+            host.timer.stop()
+            self.app.processEvents()
+            before = page.geometry()
+            self.assertEqual(before.size(), host.size())
+            self.assertFalse(bar.isVisible())
+            host.tick(point, 1.)
+            self.assertTrue(bar.isVisible())
+            self.assertEqual(page.geometry(), before)
+            host.tick(QPoint(500, 350), 2., popup=True)
+            self.assertTrue(bar.isVisible())
+            host.tick(QPoint(500, 350), 2.3)
+            self.assertTrue(bar.isVisible())
+            host.tick(QPoint(500, 350), 3.)
+            self.assertFalse(bar.isVisible())
+            self.assertEqual(page.geometry(), before)
+        host.reveal(keyboard=True)
+        self.assertTrue(bar.isVisible())
+        host.set_active(False)
+        self.assertFalse(bar.isVisible())
+        self.assertFalse(host.timer.isActive())
+
+    def test_borderless_desktop_catalog_and_widget_persistence(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "desktop_layout.json"
+            page = DesktopPage(lambda _: False, layout_path=path)
+            self.addCleanup(page.close)
+            page.set_catalog(CATALOG)
+            page.resize(1000, 700)
+            page.show()
+            self.app.processEvents()
+            self.assertEqual(page.surface.geometry(), page.rect())
+            self.assertFalse(page.heading_panel.isVisible())
+            self.assertFalse(page.details_panel.isVisible())
+            self.assertFalse(page.widgets["chat"].isVisible())
+            page.set_widget_enabled("chat", True)
+            page.set_widget_enabled("clock", True)
+            self.app.processEvents()
+            widget = page.widgets["chat"]
+            self.assertTrue(widget.isVisible())
+            self.assertTrue(widget.timer.isActive())
+            start = widget.pos()
+            QTest.mousePress(widget.handle, Qt.LeftButton, pos=widget.handle.rect().center())
+            QTest.mouseMove(widget.handle, widget.handle.rect().center()+QPoint(-180, 100), delay=40)
+            QTest.mouseRelease(widget.handle, Qt.LeftButton, pos=widget.handle.rect().center())
+            self.assertNotEqual(widget.pos(), start)
+            saved = WidgetPreferences(path.with_name("desktop_widgets.json")).values["chat"]
+            self.assertTrue(saved[0])
+            self.assertAlmostEqual(saved[1], widget.normalized_position()[0])
+            page.show_catalog()
+            self.app.processEvents()
+            self.assertTrue(page.heading_panel.isVisible())
+            self.assertFalse(widget.isVisible())
+            self.assertFalse(widget.timer.isActive())
+            page.show_desktop()
+            self.app.processEvents()
+            self.assertTrue(widget.isVisible())
+            page.resize(640, 480)
+            self.app.processEvents()
+            self.assertTrue(widget.parentWidget().rect().contains(widget.geometry()))
+            reopened = DesktopPage(lambda _: False, layout_path=path)
+            self.addCleanup(reopened.close)
+            self.assertEqual(reopened.widget_preferences.values["chat"], saved)
+            page.set_widget_enabled("chat", False)
+            self.assertFalse(widget.isVisible())
+            self.assertFalse(WidgetPreferences(path.with_name("desktop_widgets.json")).values["chat"][0])
+
+    def test_chat_widget_shared_draft_preview_and_attachment_review(self):
+        page = DesktopPage(lambda _: False)
+        self.addCleanup(page.close)
+        tree = ast.parse((Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8"))
+        app_style = next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
+                         and any(isinstance(t, ast.Name) and t.id == "APP_STYLE" for t in node.targets))
+        page.setStyleSheet(app_style + DESKTOP_STYLE)
+        page.resize(900, 600)
+        page.show()
+        self.app.processEvents()
+        composer = QPlainTextEdit()
+        composer.text = composer.toPlainText
+        composer.setText = composer.setPlainText
+        owner = SimpleNamespace(composer=composer, busy=False, io_busy=False,
+            session_store=SimpleNamespace(temporary=False), pending_attachments=[],
+            include_canvas=QCheckBox(), status=QLabel(),
+            desktop_preview=lambda: [("user", "Hello"), ("assistant", "Live answer")])
+        send, full = Mock(), Mock()
+        page.bind_chat(owner, full, send, lambda: False)
+        page.set_widget_enabled("chat", True)
+        widget = page.widgets["chat"]
+        composer.setText("Existing draft")
+        self.assertEqual(widget.draft.toPlainText(), "Existing draft")
+        widget.draft.setPlainText("From desktop")
+        self.assertEqual(composer.text(), "From desktop")
+        widget.refresh()
+        self.assertIn("Live answer", widget.transcript.toPlainText())
+        self.app.processEvents()
+        self.assertLess(widget.draft.geometry().bottom(), widget.status.geometry().top())
+        self.assertLess(widget.transcript.geometry().bottom(), widget.draft.geometry().top())
+        widget.send_button.click()
+        send.assert_called_once()
+        owner.pending_attachments = ["staged"]
+        widget.refresh()
+        widget.send_button.click()
+        full.assert_called_once()
+        send.assert_called_once()
+        owner.pending_attachments = []
+        owner.busy = True
+        widget.refresh()
+        self.assertTrue(widget.draft.isReadOnly())
+        self.assertFalse(widget.send_button.isEnabled())
+        owner.busy = False
+        owner.session_store.temporary = True
+        widget.refresh()
+        self.assertIn("Temporary chat", widget.status.text())
 
     def test_fullscreen_enters_workspace_keeps_preference_and_restores_speak(self):
         state = {"full": False}
