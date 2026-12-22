@@ -11,8 +11,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt, QPoint
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QWidget, QStackedWidget, QLineEdit, QVBoxLayout
-from apollo_desktop import DesktopPage, DesktopTaskbar, DESKTOP_STYLE, desktop_entries, matching_entries
+from PySide6.QtWidgets import QApplication, QWidget, QStackedWidget, QLineEdit, QVBoxLayout, QGridLayout, QMainWindow
+from apollo_desktop import (DesktopPage, DesktopTaskbar, DESKTOP_STYLE, desktop_entries,
+                            matching_entries, normalize_taskbar_edge)
 from apollo_module_catalog import main_app_for
 from apollo_desktop_layout import DesktopLayoutStore
 from apollo_desktop_board import CELL
@@ -197,7 +198,7 @@ class DesktopTests(unittest.TestCase):
         host.home_core.set_activity.assert_not_called()
 
     def test_taskbar_switch_reopen_close_and_overflow(self):
-        bar = DesktopTaskbar()
+        bar = DesktopTaskbar(edge="bottom")
         self.addCleanup(bar.close)
         selected, closed = [], []
         bar.activated.connect(selected.append)
@@ -224,12 +225,115 @@ class DesktopTests(unittest.TestCase):
         self.assertLessEqual(bar.minimumSizeHint().width(), 900)
         self.assertTrue(bar.tabs.usesScrollButtons())
 
+    def test_left_dock_switches_closes_and_repositions_without_losing_tabs(self):
+        dock = DesktopTaskbar()
+        self.addCleanup(dock.close)
+        self.assertEqual(dock.edge, "left")
+        dock.resize(210, 600)
+        dock.show()
+        selected, closed = [], []
+        dock.activated.connect(selected.append)
+        dock.close_requested.connect(closed.append)
+        dock.edge_requested.connect(dock.set_edge)
+        dock.select("module::project_studio", "Project Studio")
+        dock.select("Gateway", "Intelligence Gateway")
+        dock.select("Apps", "Desktop")
+        self.app.processEvents()
+        self.assertTrue(dock.tasks_scroll.isVisible())
+        self.assertFalse(dock.tabs.isVisible())
+        self.assertEqual(dock.width(), 210)
+        dock._vertical_buttons["Gateway"].click()
+        self.assertEqual(selected, ["Gateway"])
+        dock.select("Gateway", "Intelligence Gateway")
+        self.assertTrue(dock._vertical_buttons["Gateway"].isChecked())
+        row = dock._vertical_buttons["Gateway"].parentWidget()
+        close = row.findChild(QWidget, "taskClose")
+        close.click()
+        self.assertEqual(closed, ["Gateway"])
+        old_keys = dock.keys()
+        for edge in ("bottom", "right", "top", "left"):
+            dock.edge_actions[edge].trigger()
+            self.app.processEvents()
+            self.assertEqual(dock.edge, edge)
+            self.assertEqual(dock.keys(), old_keys)
+            self.assertTrue(dock.edge_actions[edge].isChecked())
+            self.assertEqual(dock.tasks_scroll.isVisible(), edge in ("left", "right"))
+        self.assertEqual(normalize_taskbar_edge("invalid"), "left")
+
+    def test_all_dock_edges_keep_compact_desktop_usable(self):
+        host = QWidget()
+        self.addCleanup(host.close)
+        grid = QGridLayout(host)
+        grid.setRowStretch(1, 1)
+        grid.setColumnStretch(1, 1)
+        page = DesktopPage(lambda _: False)
+        page.set_catalog(CATALOG)
+        bar = DesktopTaskbar()
+        grid.addWidget(page, 1, 1)
+        host.setStyleSheet(DESKTOP_STYLE)
+        owner = SimpleNamespace(desktop_taskbar=bar, desktop_dock_layout=grid, _queue_ui_state_save=Mock())
+        place = window_method("_set_desktop_taskbar_edge", normalize_taskbar_edge=normalize_taskbar_edge)
+        for edge in ("left", "right", "top", "bottom"):
+            place(owner, edge)
+            host.resize(900, 600)
+            host.show()
+            self.app.processEvents()
+            self.assertEqual(owner._desktop_taskbar_edge, edge)
+            self.assertEqual((host.width(), host.height()), (900, 600))
+            self.assertGreater(page.width(), 600)
+            self.assertGreaterEqual(page.open_button.height(), 38)
+            self.assertGreater(page.board_scroll.viewport().height(), 50)
+        self.assertEqual(owner._queue_ui_state_save.call_count, 4)
+
+    def test_fullscreen_enters_workspace_keeps_preference_and_restores_speak(self):
+        state = {"full": False}
+        host = SimpleNamespace(_startup_centre_pending=False, _desktop_fullscreen_preferred=True,
+            _current_page_key=lambda: "Apps", isFullScreen=lambda: state["full"],
+            _set_speak_fullscreen=lambda enabled: state.update(full=enabled),
+            _queue_ui_state_save=Mock())
+        apply = window_method("_apply_desktop_fullscreen")
+        toggle = window_method("_toggle_desktop_fullscreen")
+        apply(host, "Apps", "Speak")
+        self.assertTrue(state["full"])
+        apply(host, "Gateway", "Apps")
+        self.assertTrue(state["full"])
+        toggle(host)
+        self.assertFalse(state["full"])
+        self.assertFalse(host._desktop_fullscreen_preferred)
+        apply(host, "Apps", "Gateway")
+        self.assertFalse(state["full"])
+        toggle(host)
+        self.assertTrue(state["full"])
+        apply(host, "Speak", "Apps")
+        self.assertFalse(state["full"])
+        self.assertTrue(host._desktop_fullscreen_preferred)
+        apply(host, "Apps", "Speak")
+        self.assertTrue(state["full"])
+        window_method("_exit_speak_fullscreen")(host)
+        self.assertFalse(state["full"])
+        self.assertFalse(host._desktop_fullscreen_preferred)
+
+    def test_real_qt_window_enters_and_exits_fullscreen(self):
+        host = QMainWindow()
+        self.addCleanup(host.close)
+        host._speak_was_maximized = False
+        host._sync_speak_fullscreen_chrome = Mock()
+        host.show()
+        self.app.processEvents()
+        method = window_method("_set_speak_fullscreen")
+        method(host, True)
+        self.app.processEvents()
+        self.assertTrue(host.isFullScreen())
+        method(host, False)
+        self.app.processEvents()
+        self.assertFalse(host.isFullScreen())
+
     def test_layout_at_minimum_and_normal_window_size(self):
         host = QWidget()
         self.addCleanup(host.close)
         layout = QVBoxLayout(host)
         desktop = DesktopPage(lambda _: False)
-        bar = DesktopTaskbar()
+        bar = DesktopTaskbar(edge="bottom")
         layout.addWidget(desktop, 1)
         layout.addWidget(bar)
         host.setStyleSheet(DESKTOP_STYLE)
