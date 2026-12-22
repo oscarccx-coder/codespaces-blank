@@ -25,6 +25,9 @@ class ShortcutButton(QAbstractButton):
         self._offset = QPoint()
         self._dragging = False
         self.clicked.connect(lambda: board.select(self.key))
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(
+            lambda point: board.shortcut_menu_requested.emit(self.key, self.mapToGlobal(point)))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -128,6 +131,7 @@ class ShortcutBoard(QWidget):
     selection_changed = Signal(str)
     open_requested = Signal(str)
     layout_changed = Signal()
+    shortcut_menu_requested = Signal(str, QPoint)
     layout_error = Signal(str)
 
     def __init__(self, store, parent=None):
