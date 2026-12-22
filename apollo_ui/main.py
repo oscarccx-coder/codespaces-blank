@@ -46,6 +46,7 @@ from apollo_speak_models import SpeakModelControls
 from apollo_theme import Theme
 from apollo_theme_ui import AppearancePage, ThemeController
 from apollo_ui_layout import scroll_page, wrap_long_labels
+from apollo_desktop import DesktopPage, DesktopTaskbar, DESKTOP_STYLE
 from apollo_ui_probe import UiProbe
 from apollo_chat_voice import ChatWakeController
 
@@ -645,6 +646,7 @@ class ApolloWindow(QMainWindow):
         self.sidebar_state = SidebarLayoutStore(BASE_DIR)
         self.hub_manager_dialog = None
         self.hub_edit_mode = False
+        self._desktop_shortcuts_visible = False
 
         self.module_repair_engine = ModuleRepairEngine(
             self.client,
@@ -718,7 +720,7 @@ class ApolloWindow(QMainWindow):
         # *after show()* when Qt knows the frame metrics and target display.
 
         self.theme_controller = ThemeController(self, Theme.from_state(self.ui_state.get("appearance")))
-        self.setStyleSheet(APP_STYLE)
+        self.setStyleSheet(APP_STYLE + DESKTOP_STYLE)
 
         self._build_ui()
         self.rebuild_module_ui()
@@ -849,7 +851,7 @@ class ApolloWindow(QMainWindow):
         selected_module = self._selected_module_id() if hasattr(self, "modules_list") else None
         selected_pending = self._selected_pending_id() if hasattr(self, "pending_modules_list") else None
         state = {
-            "version": 1,
+            "version": 2,
             "current_page": self._current_page_key(),
             "settings_tab": (
                 self.settings_tabs.currentIndex()
@@ -884,16 +886,6 @@ class ApolloWindow(QMainWindow):
         app_open = bool(state.get("current_app_open", False))
         self.current_app_open = False
 
-        if app_id and app_open and hasattr(self, "apps_list"):
-            for i in range(self.apps_list.count()):
-                item = self.apps_list.item(i)
-                if item.data(Qt.UserRole) == app_id:
-                    item.setSelected(True)
-                    self.open_selected_app_module(item)
-                    break
-        elif hasattr(self, "apps_host"):
-            self.close_current_app(save_state=False)
-
         module_id = state.get("selected_module")
         if module_id and hasattr(self, "modules_list"):
             for i in range(self.modules_list.count()):
@@ -911,44 +903,28 @@ class ApolloWindow(QMainWindow):
                     break
 
         page = state.get("current_page", "Speak")
-        legacy_apps_page = (
-            page == "Apps"
-        )
-
-        if legacy_apps_page:
-            page = "Settings"
-
-        if page not in self.pages:
-            page = "Hub"
-
+        # Legacy Settings > Apps restores into a dedicated full-width view.
+        legacy_app = (state.get("version", 1) == 1 and app_open and app_id
+                      and page in ("Apps", "Settings") and
+                      (page == "Apps" or state.get("settings_tab") == 2))
+        if legacy_app:
+            page = "module::" + str(app_id)
+        if isinstance(page, str) and page.startswith("module::"):
+            self.switch_page("Apps")
+            module_id = page.split("::", 1)[1]
+            record = self.module_manager.get_module(module_id)
+            if record and record.get("enabled") and record.get("instance") is not None:
+                self.open_module_app(module_id, exact=True)
+            return
+        if not isinstance(page, str) or page not in self.pages:
+            page = "Apps"
         self.switch_page(page)
-
-        if hasattr(self, "settings_tabs"):
-            if legacy_apps_page:
-                self.settings_tabs.setCurrentWidget(
-                    self.settings_apps_tab
-                )
-            elif page == "Settings":
-                try:
-                    tab_index = int(
-                        state.get(
-                            "settings_tab",
-                            0,
-                        )
-                    )
-                except Exception:
-                    tab_index = 0
-
-                tab_index = max(
-                    0,
-                    min(
-                        self.settings_tabs.count() - 1,
-                        tab_index,
-                    ),
-                )
-                self.settings_tabs.setCurrentIndex(
-                    tab_index
-                )
+        if page == "Settings":
+            try:
+                index = int(state.get("settings_tab", 0))
+            except (TypeError, ValueError):
+                index = 0
+            self.settings_tabs.setCurrentIndex(max(0, min(self.settings_tabs.count() - 1, index)))
 
     def moveEvent(self, event):
         super().moveEvent(event)
@@ -976,7 +952,7 @@ class ApolloWindow(QMainWindow):
             "system": "System",
             "memory": "Memory",
             "settings": "Settings",
-            "hub": "Hub",
+            "hub": "Hub", "desktop": "Apps", "apps": "Apps", "gateway": "Gateway",
         }
         if command in mapping:
             self.switch_page(mapping[command])
@@ -998,13 +974,6 @@ class ApolloWindow(QMainWindow):
             self.open_module_app("workspace_manager")
             return
         if command in {"files", "file manager", "explorer"}:
-            record = self.module_manager.get_module("file_manager")
-            if record and self.module_manager.get_ui_placement("file_manager") == "sidebar":
-                page = self.dynamic_module_pages.get("file_manager")
-                if page is not None:
-                    self.stack.setCurrentWidget(page)
-                    self._queue_ui_state_save()
-                    return
             self.open_module_app("file_manager")
             return
         if command in {"tasks", "plans"}:
@@ -1139,15 +1108,70 @@ class ApolloWindow(QMainWindow):
         self.pages["System"] = scroll_page(self._build_system())
         self.pages["Memory"] = scroll_page(self._build_memory())
         self.pages["Settings"] = self._build_settings()
+        self.desktop_page = DesktopPage(
+            lambda key: key in self.nav_buttons and self.sidebar_state.is_visible(key)
+        )
+        self.desktop_page.launch_requested.connect(self._activate_desktop_key)
+        self.desktop_page.manage_requested.connect(lambda: self.switch_page("Modules"))
+        self.desktop_page.pin_requested.connect(self._toggle_desktop_pin)
+        self.desktop_page.refresh_requested.connect(self._refresh_desktop_catalog)
+        self.pages["Apps"] = self.desktop_page
 
         for name in [
             "Speak", "Hub", "Chat", "Medical", "Train", "Web",
-            "Coding", "Modules", "System", "Memory", "Settings", "Gateway"
+            "Coding", "Modules", "System", "Memory", "Settings", "Gateway", "Apps"
         ]:
             self.stack.addWidget(self.pages[name])
 
         right_layout.addWidget(self.stack, 1)
+        self.desktop_taskbar = DesktopTaskbar()
+        self.desktop_taskbar.activated.connect(self._activate_desktop_key)
+        self.desktop_taskbar.close_requested.connect(self._close_desktop_view)
+        self.desktop_taskbar.favourites_requested.connect(self._toggle_desktop_shortcuts)
+        right_layout.addWidget(self.desktop_taskbar)
         root.addWidget(right, 1)
+
+    def _activate_desktop_key(self, key):
+        if key.startswith("module::"):
+            self.open_module_app(key.split("::", 1)[1], exact=True)
+        else:
+            self.switch_page(key)
+
+    def _refresh_desktop_catalog(self):
+        if hasattr(self, "desktop_page"):
+            self.desktop_page.set_catalog(self.shell.catalog())
+
+    def _toggle_desktop_pin(self, key):
+        if key in self.nav_buttons and key not in ("Speak", "Hub", "Settings", "Apps"):
+            self.sidebar_state.set_visible(key, not self.sidebar_state.is_visible(key))
+            self._refresh_sidebar()
+
+    def _toggle_desktop_shortcuts(self):
+        self._desktop_shortcuts_visible = not self.sidebar_frame.isVisible()
+        self._sync_desktop_chrome(self._current_page_key())
+
+    def _sync_desktop_chrome(self, name):
+        if not hasattr(self, "desktop_taskbar"):
+            return
+        # The backend gets the entire window. Existing customised shortcuts are
+        # still available through the drawer and are never discarded.
+        visible = name == "Speak" or self._desktop_shortcuts_visible
+        self.sidebar_frame.setVisible(visible)
+        self.desktop_taskbar.favourites.setChecked(visible)
+        self.desktop_taskbar.favourites.setEnabled(name != "Speak")
+        self.desktop_taskbar.setVisible(name != "Speak")
+        # Chat already has a composer; the taskbar replaces its redundant top
+        # ask field so the conversation keeps its previous vertical space.
+        self.topbar.setVisible(name != "Chat" and not (name == "Speak" and self.isFullScreen()))
+        title = self.sidebar_state.display_label(name, self.sidebar_default_labels.get(name, name))
+        self.desktop_taskbar.select(name, title)
+
+    def _close_desktop_view(self, key):
+        if self._current_page_key() == key:
+            self.switch_page("Apps")
+        self.desktop_taskbar.forget(key)
+        # Keep widgets cached so form drafts and running jobs are not lost.
+        self._queue_ui_state_save()
 
     def _build_sidebar(self):
         side = QFrame()
@@ -1170,18 +1194,18 @@ class ApolloWindow(QMainWindow):
         v.addSpacing(12)
 
         self.sidebar_default_labels = {
-            "Speak": "Speak", "Hub": "Home", "Chat": "Chat", "Medical": "Medical",
+            "Speak": "Speak", "Hub": "Home", "Apps": "Desktop", "Chat": "Chat", "Medical": "Medical",
             "Train": "Train", "Web": "Web", "Coding": "Workshop",
             "Modules": "Modules", "System": "System", "Memory": "Memory",
             "Settings": "Settings", "Gateway": "Intelligence Gateway",
         }
         self.sidebar_icons = {
-            "Speak": "◉", "Hub": "⌂", "Chat": "▣", "Medical": "✚", "Train": "◈",
+            "Speak": "◉", "Hub": "⌂", "Apps": "▦", "Chat": "▣", "Medical": "✚", "Train": "◈",
             "Web": "◎", "Coding": "</>", "Modules": "◇", "System": "▤",
             "Memory": "◉", "Settings": "⚙", "Gateway": "↔",
         }
         self.nav_buttons = {}
-        for name in ("Speak", "Hub", "Chat", "Medical", "Train", "Web",
+        for name in ("Speak", "Hub", "Apps", "Chat", "Medical", "Train", "Web",
                      "Coding", "Modules", "System", "Memory", "Settings", "Gateway"):
             b = SidebarButton()
             b.setCheckable(True)
@@ -1190,6 +1214,7 @@ class ApolloWindow(QMainWindow):
 
         # Permanent destinations: the Speak core and Home dashboard.
         v.addWidget(self.nav_buttons["Speak"])
+        v.addWidget(self.nav_buttons["Apps"])
         v.addWidget(self.nav_buttons["Hub"])
 
         scroll = QScrollArea()
@@ -1212,13 +1237,13 @@ class ApolloWindow(QMainWindow):
         self.dynamic_nav_layout = self.sidebar_nav_layout
 
         self.sidebar_customize_btn = SidebarButton()
-        self.sidebar_customize_btn.setToolTip("Add / Remove Apps — reorder and rename installed app shortcuts")
+        self.sidebar_customize_btn.setToolTip("Add / Remove Shortcuts — reorder and rename installed app shortcuts")
         self.sidebar_customize_btn.clicked.connect(self.open_sidebar_manager)
         v.addWidget(self.sidebar_customize_btn)
 
         # Permanent Settings: it cannot be hidden, renamed or moved.
         v.addWidget(self.nav_buttons["Settings"])
-        self.sidebar_privacy_label = label("Local. Private. Yours.", 10, "#8cc7be")
+        self.sidebar_privacy_label = label("Local workspace", 10, "#8cc7be")
         v.addWidget(self.sidebar_privacy_label)
         self.nav_buttons["Speak"].setChecked(True)
         self._refresh_sidebar()
@@ -1240,9 +1265,9 @@ class ApolloWindow(QMainWindow):
         self.sidebar_logo.setAlignment(Qt.AlignCenter if collapsed else Qt.AlignLeft | Qt.AlignVCenter)
         self.sidebar_tagline.setVisible(not collapsed)
         self.sidebar_privacy_label.setVisible(not collapsed)
-        self.sidebar_customize_btn.set_navigation("＋", "Manage Apps", collapsed, width - 20)
+        self.sidebar_customize_btn.set_navigation("＋", "Manage Shortcuts", collapsed, width - 20)
 
-        for key in ("Speak", "Hub", *ordered, "Settings"):
+        for key in ("Speak", "Apps", "Hub", *ordered, "Settings"):
             button = self.nav_buttons.get(key)
             if button is None:
                 continue
@@ -1250,22 +1275,24 @@ class ApolloWindow(QMainWindow):
             default = self.sidebar_default_labels.get(key, key)
             title = self.sidebar_state.display_label(key, default)
             button.set_navigation(icon, title, collapsed, width - 20 - 18)
-            button.setToolTip(title + (" (right-click to remove)" if key not in ("Speak", "Hub", "Settings") else ""))
-            if key not in ("Speak", "Hub", "Settings") and not button.property("_sidebar_remove_menu_connected"):
+            button.setToolTip(title + (" (right-click to remove)" if key not in ("Speak", "Apps", "Hub", "Settings") else ""))
+            if key not in ("Speak", "Apps", "Hub", "Settings") and not button.property("_sidebar_remove_menu_connected"):
                 button.setContextMenuPolicy(Qt.CustomContextMenu)
                 button.customContextMenuRequested.connect(
                     lambda position, k=key, b=button: self._sidebar_shortcut_menu(k, b, position)
                 )
                 button.setProperty("_sidebar_remove_menu_connected", True)
-            if key not in ("Speak", "Hub", "Settings"):
+            if key not in ("Speak", "Apps", "Hub", "Settings"):
                 self.sidebar_nav_layout.addWidget(button)
                 button.setVisible(self.sidebar_state.is_visible(key))
             else:
                 button.setVisible(True)
+        if hasattr(self, "desktop_page"):
+            self.desktop_page.refresh_pins()
 
     def _sidebar_shortcut_menu(self, key, button, position):
         """Quick unpin; the app remains installed and accessible elsewhere."""
-        if key in ("Speak", "Hub", "Settings") or not self.sidebar_state.is_visible(key):
+        if key in ("Speak", "Apps", "Hub", "Settings") or not self.sidebar_state.is_visible(key):
             return
         menu = QMenu(button)
         remove = menu.addAction("Remove from sidebar")
@@ -1285,7 +1312,7 @@ class ApolloWindow(QMainWindow):
         layout = QVBoxLayout(dialog)
         layout.addWidget(label(
             "Tick to add an installed app to the sidebar; untick to remove it. "
-            "Drag to reorder. Shortcuts never uninstall apps. Speak, Home and Settings stay available.",
+            "Drag to reorder. Shortcuts never uninstall apps. Speak, Desktop, Home and Settings stay available.",
             11, "#a5d1c8"
         ))
 
@@ -1454,6 +1481,9 @@ class ApolloWindow(QMainWindow):
         if name == "Speak" and previous == "Chat" and hasattr(self, "chat_workspace"):
             self.home_core.canvas.copy_motion_from(self.chat_workspace.core_header.canvas)
         self.stack.setCurrentWidget(widget)
+        self.current_app_open = name.startswith("module::")
+        self.current_app_module_id = name.split("::", 1)[1] if self.current_app_open else None
+        self._sync_desktop_chrome(name)
         if name == "System" and hasattr(self, "system_jobs_timer"):
             self.refresh_gpu_status()
             self.refresh_job_history()
@@ -1770,6 +1800,7 @@ class ApolloWindow(QMainWindow):
         self.topbar.setVisible(not enabled)
         self.home_core.set_fullscreen(enabled)
         self.speak_exit_shortcut.setEnabled(enabled)
+        self._sync_desktop_chrome(self._current_page_key())
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -2074,75 +2105,12 @@ class ApolloWindow(QMainWindow):
     def _launch_shell_app(self, app_id):
         app = self.shell.app(app_id)
         if not app:
-            QMessageBox.warning(
-                self,
-                "Apollo Hub",
-                "That app is no longer installed or registered. Open Manage Hub to clean the shortcut."
-            )
+            QMessageBox.warning(self, "Apollo Hub", "That application is no longer registered.")
             return
-
         if app.get("kind") == "core":
             self.switch_page(str(app.get("target")))
             return
-
-        module_id = main_app_for(str(app.get("module_id") or app.get("target") or "").strip())
-        if not app.get("available"):
-            QMessageBox.information(
-                self,
-                "Apollo Hub",
-                f"{app.get('title', module_id)} is installed but currently disabled or unavailable. "
-                "Open Modules to inspect or enable it."
-            )
-            self.switch_page("Modules")
-            return
-
-        placement = self.module_manager.get_ui_placement(module_id)
-        if placement == "sidebar":
-            page_key = f"module::{module_id}"
-            if page_key in self.pages:
-                self.switch_page(page_key)
-                return
-
-        # Apps placement already has a normal route. Hidden/tool-only module UIs
-        # can still be opened from a pinned Hub tile without changing placement.
-        if placement == "apps":
-            self.open_module_app(module_id)
-            return
-
-        record = self.module_manager.get_module(module_id)
-        if not record:
-            return
-        manifest = record.get("manifest", {})
-        ui = manifest.get("ui", {}) if isinstance(manifest, dict) else {}
-        module_info = {
-            "id": module_id,
-            "title": ui.get("title", manifest.get("name", module_id)),
-            "description": manifest.get("description", ""),
-            "instance": record.get("instance"),
-            "manifest": manifest,
-        }
-        page = self.dynamic_module_pages.get(module_id)
-        if page is None:
-            page = self._build_module_page_widget(module_info)
-            if page is None:
-                QMessageBox.warning(self, "Apollo Hub", "The module UI could not be created.")
-                return
-            self.dynamic_module_pages[module_id] = page
-            self.apps_host.addWidget(page)
-
-        self.switch_page("Settings")
-        if hasattr(self, "settings_tabs") and hasattr(self, "settings_apps_tab"):
-            self.settings_tabs.setCurrentWidget(self.settings_apps_tab)
-        self.apps_host.setCurrentWidget(page)
-        self.current_app_module_id = module_id
-        self.current_app_open = True
-        if hasattr(self, "apps_current_label"):
-            self.apps_current_label.setText(f"Open app: {module_info['title']}")
-        if hasattr(self, "apps_close_btn"):
-            self.apps_close_btn.setEnabled(True)
-        if hasattr(self, "apps_inline_close_btn"):
-            self.apps_inline_close_btn.setEnabled(True)
-        self._queue_ui_state_save()
+        self.open_module_app(app.get("module_id") or app.get("target"))
 
     def open_hub_manager(self):
         """Open the first Apollo OS app-management surface."""
@@ -3227,81 +3195,40 @@ class ApolloWindow(QMainWindow):
         except Exception:
             return
 
-    def open_module_app(self, module_id):
-        """Open any installed UI-capable module from any Apollo shell surface."""
-        module_id = main_app_for(str(module_id or "").strip())
+    def open_module_app(self, module_id, *, exact=False):
+        """Open a module in the full-width desktop, without changing permissions."""
+        module_id = str(module_id or "").strip()
+        if not exact:
+            module_id = main_app_for(module_id)
         if not module_id:
             return
-
         record = self.module_manager.get_module(module_id)
         if not record or not record.get("enabled") or record.get("instance") is None:
-            QMessageBox.information(
-                self,
-                "Apollo Module Apps",
-                f"'{module_id}' is installed but disabled or unavailable. Open Modules to inspect it."
-            )
+            QMessageBox.information(self, "Apollo Applications",
+                f"'{module_id}' is disabled or unavailable. Open Modules to inspect it.")
             self.switch_page("Modules")
             return
         if not self.module_manager.module_has_ui(module_id):
-            QMessageBox.information(
-                self,
-                "Apollo Module Apps",
-                f"'{module_id}' does not currently expose a usable UI page."
-            )
+            QMessageBox.information(self, "Apollo Applications",
+                f"'{module_id}' does not currently expose a usable UI page.")
             return
-
-        placement = self.module_manager.get_ui_placement(module_id)
-        if placement == "sidebar":
-            page_key = f"module::{module_id}"
-            if page_key in self.pages:
-                self.switch_page(page_key)
-                return
-
-        self.switch_page("Settings")
-        if hasattr(self, "settings_tabs") and hasattr(self, "settings_apps_tab"):
-            self.settings_tabs.setCurrentWidget(self.settings_apps_tab)
-
-        # Build only the selected module's UI. Do NOT rebuild all module pages
-        # every time the user opens Voice, System or another application.
+        page_key = f"module::{module_id}"
         page = self.dynamic_module_pages.get(module_id)
         if page is None:
             manifest = record.get("manifest", {})
             ui = manifest.get("ui", {}) if isinstance(manifest, dict) else {}
-            module_info = {
-                "id": module_id,
-                "title": ui.get("title", manifest.get("name", module_id)),
-                "description": manifest.get("description", ""),
-                "instance": record.get("instance"),
-                "manifest": manifest,
-            }
-            page = self._build_module_page_widget(module_info)
+            info = {"id": module_id, "title": ui.get("title", manifest.get("name", module_id)),
+                    "description": manifest.get("description", ""),
+                    "instance": record.get("instance"), "manifest": manifest}
+            page = self._build_module_page_widget(info)
             if page is None:
-                QMessageBox.warning(self, "Apollo Module Apps", "The module UI could not be built.")
+                QMessageBox.warning(self, "Apollo Applications", "The module UI could not be built.")
                 return
             self.dynamic_module_pages[module_id] = page
-            self.apps_host.addWidget(page)
-
-        # Select its list item when one exists; hidden apps can still be launched.
-        if hasattr(self, "apps_list"):
-            for index in range(self.apps_list.count()):
-                item = self.apps_list.item(index)
-                if item.data(Qt.UserRole) == module_id:
-                    self.apps_list.setCurrentItem(item)
-                    break
-
-        self.apps_host.setCurrentWidget(page)
-        self.current_app_module_id = module_id
-        self.current_app_open = True
-        manifest = record.get("manifest", {})
-        ui = manifest.get("ui", {}) if isinstance(manifest, dict) else {}
-        title = ui.get("title", manifest.get("name", module_id))
-        if hasattr(self, "apps_current_label"):
-            self.apps_current_label.setText(f"Open app: {title}")
-        if hasattr(self, "apps_close_btn"):
-            self.apps_close_btn.setEnabled(True)
-        if hasattr(self, "apps_inline_close_btn"):
-            self.apps_inline_close_btn.setEnabled(True)
-        self._queue_ui_state_save()
+            self.pages[page_key] = page
+            self.sidebar_default_labels[page_key] = str(info["title"])
+            self.stack.addWidget(page)
+        self.switch_page(page_key)
 
     @Slot()
     def send_chat(self):
@@ -4305,88 +4232,16 @@ class ApolloWindow(QMainWindow):
 
     def _build_apps(self):
         page = QWidget()
-        v = QVBoxLayout(page)
-
-        v.addWidget(label("Module Apps", 18, "#e7fffb", True))
-        v.addWidget(label(
-            "Module mini-apps now live inside Settings. Closing an app only closes "
-            "its view — the module stays installed and can be reopened at any time.",
-            10,
-            "#91bdb6"
-        ))
-
-        self.apps_filter = QComboBox()
-        self.apps_filter.addItems(GROUPS)
-        self.apps_filter.setCurrentText("Everyday")
-        self.apps_filter.currentTextChanged.connect(self._filter_module_apps)
-        v.addWidget(label(
-            "Choose a category. Specialist and retired tools remain available under Advanced / All.",
-            10, "#91bdb6"
-        ))
-        v.addWidget(self.apps_filter)
-        self.apps_list = QListWidget()
-        self.apps_list.setMinimumHeight(76)
-        self.apps_list.setMaximumHeight(130)
-        self.apps_list.itemDoubleClicked.connect(self.open_selected_app_module)
-        v.addWidget(self.apps_list, 0)
-
-        buttons = QHBoxLayout()
-
-        self.apps_open_btn = QPushButton("Open Selected App")
-        self.apps_open_btn.clicked.connect(self.open_selected_app_module)
-
-        self.apps_close_btn = QPushButton("Close App")
-        self.apps_close_btn.clicked.connect(self.close_current_app)
-        self.apps_close_btn.setEnabled(False)
-
-        refresh_btn = QPushButton("Refresh Apps")
-        refresh_btn.clicked.connect(self.rebuild_module_ui)
-
-        buttons.addWidget(self.apps_open_btn)
-        buttons.addWidget(self.apps_close_btn)
-        buttons.addWidget(refresh_btn)
-        buttons.addStretch()
-
-        v.addLayout(buttons)
-
-        self.apps_current_bar = QFrame()
-        self.apps_current_bar.setObjectName("card")
-        current_bar_layout = QHBoxLayout(self.apps_current_bar)
-        current_bar_layout.setContentsMargins(12, 8, 12, 8)
-
-        self.apps_current_label = label(
-            "No app open",
-            11,
-            "#91bdb6",
-            True,
-        )
-        current_bar_layout.addWidget(self.apps_current_label)
-        current_bar_layout.addStretch()
-
-        self.apps_inline_close_btn = QPushButton("✕ Close")
-        self.apps_inline_close_btn.clicked.connect(self.close_current_app)
-        self.apps_inline_close_btn.setEnabled(False)
-        current_bar_layout.addWidget(self.apps_inline_close_btn)
-
-        v.addWidget(self.apps_current_bar)
-
-        self.apps_host = QStackedWidget()
-        self.apps_host.setMinimumHeight(460)
-        self.apps_host.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        v.addWidget(self.apps_host, 1)
-
-        placeholder = QLabel(
-            "No app is open.\n\n"
-            "Select an app above and press Open Selected App, "
-            "or double-click it."
-        )
-        placeholder.setAlignment(Qt.AlignCenter)
-        placeholder.setStyleSheet("color:#719c95;")
-        self.apps_host.addWidget(placeholder)
-        self.apps_placeholder = placeholder
-
+        layout = QVBoxLayout(page)
+        heading = label("Applications have moved to the Desktop", 18, "#e7fffb", True)
+        layout.addWidget(heading)
+        layout.addWidget(label("Search, launch and pin installed applications from Apollo Desktop. "
+                               "Your installed modules and permissions are unchanged."))
+        button = QPushButton("Open Apollo Desktop")
+        button.clicked.connect(lambda: self.switch_page("Apps"))
+        layout.addWidget(button)
+        layout.addStretch()
         return page
-
 
     def _remove_dynamic_sidebar_buttons(self):
         for module_id, button in list(self.dynamic_sidebar_buttons.items()):
@@ -4402,31 +4257,14 @@ class ApolloWindow(QMainWindow):
 
     def _remove_dynamic_module_pages(self):
         for module_id, page in list(self.dynamic_module_pages.items()):
-            page_key = f"module::{module_id}"
-            if self.pages.get(page_key) is page:
-                self.pages.pop(page_key, None)
-            try:
-                index = self.stack.indexOf(page)
-                if index >= 0:
-                    self.stack.removeWidget(page)
-            except Exception:
-                pass
-            try:
-                if hasattr(self, "apps_host"):
-                    index = self.apps_host.indexOf(page)
-                    if index >= 0:
-                        self.apps_host.removeWidget(page)
-            except Exception:
-                pass
-            try:
-                page.deleteLater()
-            except Exception:
-                pass
+            key = f"module::{module_id}"
+            self.pages.pop(key, None)
+            self.desktop_taskbar.forget(key)
+            if self.stack.indexOf(page) >= 0:
+                self.stack.removeWidget(page)
+            page.deleteLater()
         self.dynamic_module_pages = {}
         self.dynamic_app_buttons = {}
-
-        if hasattr(self, "apps_host") and hasattr(self, "apps_placeholder"):
-            self.apps_host.setCurrentWidget(self.apps_placeholder)
 
     def _stabilize_module_ui_controls(self, widget):
         """Give third-party/generated module UIs sane minimum control sizes.
@@ -4528,146 +4366,50 @@ class ApolloWindow(QMainWindow):
             return error
 
     def close_current_app(self, save_state=True):
-        """
-        Close the currently displayed Apps-page module without unloading,
-        disabling or removing the module itself.
-        """
-        if hasattr(self, "apps_host") and hasattr(self, "apps_placeholder"):
-            self.apps_host.setCurrentWidget(self.apps_placeholder)
-
-        self.current_app_open = False
-
-        if hasattr(self, "apps_close_btn"):
-            self.apps_close_btn.setEnabled(False)
-
-        if hasattr(self, "apps_inline_close_btn"):
-            self.apps_inline_close_btn.setEnabled(False)
-
-        if hasattr(self, "apps_current_label"):
-            self.apps_current_label.setText("No app open")
-
+        """Close the current view, not the underlying module or its work."""
+        key = self._current_page_key()
+        if key.startswith("module::"):
+            self._close_desktop_view(key)
         if save_state:
             self._queue_ui_state_save()
 
     def rebuild_module_ui(self):
         if not hasattr(self, "stack"):
             return
-
-        previous_page = self._current_page_key() if hasattr(self, "pages") else "Hub"
-        previous_app = self.current_app_module_id
-        previous_app_open = bool(self.current_app_open)
+        previous_page = self._current_page_key()
+        if previous_page.startswith("module::"):
+            self.switch_page("Apps")
         self._remove_dynamic_sidebar_buttons()
         self._remove_dynamic_module_pages()
 
-        if hasattr(self, "apps_list"):
-            self.apps_list.clear()
-
         self.sidebar_module_defaults = {}
-        for module_info in self.module_manager.ui_modules():
-            module_id = module_info["id"]
-            placement = module_info["placement"]
-            page_key = f"module::{module_id}"
-            self.sidebar_module_defaults[page_key] = placement == "sidebar"
-
-            # Offer every installed UI-capable module in the sidebar picker,
-            # even if its normal UI placement is Settings Apps or hidden.
-            # Building a shortcut must not instantiate the app's actual UI.
+        for info in self.module_manager.ui_modules():
+            module_id = info["id"]
+            key = f"module::{module_id}"
+            placement = info["placement"]
+            default_visible = placement == "sidebar"
+            self.sidebar_module_defaults[key] = default_visible
             button = SidebarButton()
             button.setCheckable(True)
-            button.clicked.connect(
-                lambda checked=False, target=module_id: self.open_module_app(target)
-            )
+            button.clicked.connect(lambda checked=False, target=module_id:
+                                   self.open_module_app(target, exact=True))
             self.dynamic_sidebar_buttons[module_id] = button
-            self.nav_buttons[page_key] = button
-            self.sidebar_default_labels[page_key] = str(module_info.get("title", module_id))
-            self.sidebar_state.register_module(
-                page_key, visible_by_default=(placement == "sidebar")
-            )
+            self.nav_buttons[key] = button
+            self.sidebar_default_labels[key] = str(info.get("title", module_id))
+            self.sidebar_state.register_module(key, visible_by_default=default_visible)
 
-            if placement == "none":
-                continue
-
-            if placement == "apps":
-                # Preserve lazy loading of Settings-based module apps.
-                item = QListWidgetItem(
-                    f"[{group_for(module_id)}]  {module_info.get('title', module_id)}\n"
-                    f"{module_info.get('description', '')}"
-                )
-                item.setData(Qt.UserRole, module_id)
-                self.apps_list.addItem(item)
-                continue
-
-            if placement == "sidebar":
-                page = self._build_module_page_widget(module_info)
-                if page is None:
-                    continue
-                self.dynamic_module_pages[module_id] = page
-                self.pages[page_key] = page
-                self.stack.addWidget(page)
-
-        if hasattr(self, "apps_list") and self.apps_list.count() == 0:
-            item = QListWidgetItem(
-                "No module apps are assigned to Settings → Apps.\n"
-                "Open Modules and set a UI-capable module to Settings → Apps."
-            )
-            item.setFlags(Qt.NoItemFlags)
-            self.apps_list.addItem(item)
-
-        self._filter_module_apps()
-
-        # Restore the user's view when possible after a rebuild.
-        if previous_page in self.pages:
+        self._refresh_desktop_catalog()
+        self._refresh_sidebar()
+        if previous_page.startswith("module::"):
+            module_id = previous_page.split("::", 1)[1]
+            record = self.module_manager.get_module(module_id)
+            if record and record.get("enabled") and record.get("instance") is not None:
+                self.open_module_app(module_id, exact=True)
+        elif previous_page in self.pages:
             self.switch_page(previous_page)
-        elif previous_page.startswith("module::"):
-            self.switch_page("Modules")
-
-        restored_app = False
-
-        if previous_app and hasattr(self, "apps_list"):
-            for i in range(self.apps_list.count()):
-                item = self.apps_list.item(i)
-                if item.data(Qt.UserRole) == previous_app:
-                    item.setSelected(True)
-
-                    if previous_app_open:
-                        self.open_selected_app_module(item)
-                        restored_app = True
-                    break
-
-        if not restored_app:
-            self.current_app_open = False
-            if hasattr(self, "apps_close_btn"):
-                self.apps_close_btn.setEnabled(False)
-            if hasattr(self, "apps_inline_close_btn"):
-                self.apps_inline_close_btn.setEnabled(False)
-            if hasattr(self, "apps_current_label"):
-                self.apps_current_label.setText("No app open")
-            if hasattr(self, "apps_host") and hasattr(self, "apps_placeholder"):
-                self.apps_host.setCurrentWidget(self.apps_placeholder)
-
         if hasattr(self, "hub_apps_layout"):
             self._refresh_hub_tiles()
-        self._refresh_sidebar()
         self._queue_ui_state_save()
-
-    def _filter_module_apps(self, category=None):
-        """Filter app listing only. Hidden categories do NOT disable tool APIs."""
-        if not hasattr(self, "apps_list"):
-            return
-        selected = str(category or self.apps_filter.currentText()) if hasattr(self, "apps_filter") else "All"
-        for index in range(self.apps_list.count()):
-            item = self.apps_list.item(index)
-            module_id = item.data(Qt.UserRole)
-            item.setHidden(bool(module_id) and not is_visible(module_id, selected))
-
-    def open_selected_app_module(self, item=None):
-        if not hasattr(self, "apps_list"):
-            return
-        selected = self.apps_list.selectedItems()
-        module_id = (item.data(Qt.UserRole) if isinstance(item, QListWidgetItem)
-                     else selected[0].data(Qt.UserRole) if selected else None)
-        if module_id:
-            self.open_module_app(module_id)
 
     def _build_web(self):
         page = QWidget()
@@ -6401,7 +6143,7 @@ class ApolloWindow(QMainWindow):
             1,
         )
 
-        # Module Apps are no longer a top-level sidebar destination.
+        # Keep the legacy Apps settings tab as a link to the desktop.
         self.settings_apps_tab = (
             self._build_apps()
         )
