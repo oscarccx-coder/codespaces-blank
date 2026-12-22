@@ -1,4 +1,5 @@
 import tempfile
+import json
 import time
 import unittest
 from pathlib import Path
@@ -96,6 +97,55 @@ class GatewayTests(unittest.TestCase):
             with self.assertRaises(GatewayError):
                 validate_url(url)
 
+    @patch("apollo_intelligence_gateway.http.client.HTTPSConnection")
+    def test_openrouter_named_free_only_and_zero_price_request(self, cls):
+        response = cls.return_value.getresponse.return_value
+        response.status = 200
+        item = {"id": "vendor/model:free", "pricing": {"prompt": "0", "completion": "0"},
+                "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]}}
+        response.read.return_value = json.dumps({"data": [item, dict(item, id="vendor/paid"),
+            dict(item, id="vendor/nonzero:free", pricing={"prompt": "0.01", "completion": "0"}),
+            dict(item, id="vendor/audio:free", architecture={"input_modalities": ["audio"], "output_modalities": ["text"]}),
+            dict(item, id="vendor/unknown:free", pricing={})]}).encode()
+        transport = OpenAITransport("https://openrouter.ai/api/v1", "test-key")
+        self.assertEqual(transport.discover(True), [{"id": "vendor/model:free", "execution_status": "listed"}])
+        self.assertEqual(cls.return_value.request.call_args.args[1], "/api/v1/models")
+        with self.assertRaises(GatewayError):
+            list(transport.chat("vendor/paid", [{"role": "user", "content": "test"}]))
+        list(transport.chat("vendor/model:free", [{"role": "user", "content": "test"}]))
+        payload = json.loads(cls.return_value.request.call_args.kwargs["body"])
+        self.assertEqual(payload["provider"], {"max_price": {"prompt": 0, "completion": 0}, "allow_fallbacks": False})
+        self.assertEqual(cls.return_value.request.call_args.args[1], "/api/v1/chat/completions")
+
+    @patch("apollo_intelligence_gateway.http.client.HTTPSConnection")
+    def test_groq_only_active_reviewed_free_plan_chat_models(self, cls):
+        response = cls.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = json.dumps({"data": [
+            {"id": "openai/gpt-oss-120b", "active": True},
+            {"id": "openai/gpt-oss-20b", "active": False},
+            {"id": "whisper-large-v3", "active": True},
+            {"id": "unlisted-paid-model", "active": True}
+        ]}).encode()
+        transport = OpenAITransport("https://api.groq.com/openai/v1", "test-key")
+        self.assertEqual(transport.discover(True), [{"id": "openai/gpt-oss-120b", "execution_status": "listed"}])
+        self.assertEqual(cls.return_value.request.call_args.args[1], "/openai/v1/models")
+        with self.assertRaises(GatewayError):
+            list(transport.chat("unlisted-paid-model", [{"role": "user", "content": "test"}]))
+        with self.assertRaisesRegex(GatewayError, "dashboard"):
+            transport.usage()
+
+    def test_direct_endpoints_and_rejected_lookalike_paths(self):
+        for url in ("https://openrouter.ai/api/v1", "https://api.groq.com/openai/v1"):
+            self.assertEqual(validate_url(url).scheme, "https")
+        for url in ("https://openrouter.ai/v1", "https://api.groq.com:8080/openai/v1",
+                    "https://unknown.example/api/v1", "https://openrouter.ai/api/v1/../v1"):
+            with self.assertRaises(GatewayError):
+                validate_url(url)
+        from dataclasses import replace
+        paid = replace(self.route, url="https://openrouter.ai/api/v1", model="vendor/paid")
+        self.gateway(routes=(paid,)).consult(self.job)
+        self.factory.assert_not_called()
     @patch("apollo_intelligence_gateway.http.client.HTTPConnection")
     def test_discovery_and_stream(self, cls):
         conn = cls.return_value

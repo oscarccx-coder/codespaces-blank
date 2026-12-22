@@ -33,14 +33,74 @@ CATEGORIES = ("conversation", "reasoning", "science", "math", "coding",
 MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,159}$")
 
 
+# Exact public provider endpoints: do not expand arbitrary URL paths.
+DIRECT_PROVIDERS = {"openrouter.ai": ("/api/v1", "openrouter"),
+                    "api.groq.com": ("/openai/v1", "groq")}
+# Text models documented on the Groq Free plan; actual availability and
+# the owner's free-plan status still have to be checked independently.
+GROQ_FREE_CHAT = frozenset(("openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"))
+
+
 def validate_url(url):
-    p = urlsplit(url)
+    try:
+        p = urlsplit(url)
+        port = p.port
+    except (ValueError, TypeError):
+        raise GatewayError("Invalid gateway endpoint.") from None
     if (p.scheme not in ("http", "https") or not p.hostname or p.username
-            or p.password or p.query or p.fragment or p.path.rstrip("/") != "/v1"):
-        raise GatewayError("Use an HTTP(S) /v1 endpoint without credentials or query.")
+            or p.password or p.query or p.fragment):
+        raise GatewayError("Use an HTTP(S) API endpoint without credentials or query.")
     if p.scheme == "http" and p.hostname not in ("localhost", "127.0.0.1", "::1"):
         raise GatewayError("Non-loopback endpoints require HTTPS.")
+    direct = DIRECT_PROVIDERS.get(p.hostname)
+    if direct:
+        if p.scheme != "https" or port not in (None, 443) or p.path.rstrip("/") != direct[0]:
+            raise GatewayError("Use the provider's exact HTTPS API endpoint.")
+    elif p.path.rstrip("/") != "/v1":
+        raise GatewayError("Use a /v1 endpoint or a supported provider preset.")
     return p
+
+
+def provider_for(url):
+    return DIRECT_PROVIDERS.get(validate_url(url).hostname, ("", "freellmapi"))[1]
+
+
+def named_model_allowed(provider, model):
+    if not isinstance(model, str) or not MODEL_ID.fullmatch(model) or model.lower() in ("auto", "fusion") or model.lower().startswith("auto:"):
+        return False
+    if provider == "openrouter":
+        return model.endswith(":free") and "/" in model
+    if provider == "groq":
+        return model in GROQ_FREE_CHAT
+    return True
+
+
+def _zero_price(value):
+    # Be conservative: a missing, malformed or nonzero price is not free.
+    from decimal import Decimal, InvalidOperation
+    try:
+        return Decimal(str(value)) == Decimal(0)
+    except (InvalidOperation, ValueError, TypeError):
+        return False
+
+
+def listed_free_chat(provider, item):
+    model = item.get("id")
+    if not isinstance(model, str) or not named_model_allowed(provider, model):
+        return False
+    if provider == "groq":
+        return item.get("active") is True
+    if provider == "openrouter":
+        pricing = item.get("pricing") or {}
+        architecture = item.get("architecture") or {}
+        if not isinstance(pricing, dict) or not isinstance(architecture, dict):
+            return False
+        inputs, outputs = architecture.get("input_modalities"), architecture.get("output_modalities")
+        return (isinstance(inputs, list) and isinstance(outputs, list)
+                and "text" in inputs and "text" in outputs
+                and _zero_price(pricing.get("prompt")) and _zero_price(pricing.get("completion"))
+                and all(_zero_price(pricing[k]) for k in ("request", "internal_reasoning") if k in pricing))
+    return item.get("execution_status") == "ready"
 
 
 def windows_credentials():
@@ -89,7 +149,11 @@ class Route:
     context_chars: int = 0
 
     def eligible(self, category, size):
-        return (self.enabled and self.no_billing_verified and bool(self.free_evidence.strip())
+        try:
+            provider = provider_for(self.url)
+        except GatewayError:
+            return False
+        return (named_model_allowed(provider, self.model) and self.enabled and self.no_billing_verified and bool(self.free_evidence.strip())
                 and time.time() < self.expires_at and self.max_calls > 0
                 and self.quota_remaining is not None and self.quota_remaining > 0
                 and category in self.categories and 0 < size <= self.context_chars
@@ -116,6 +180,7 @@ class OpenAITransport:
     """One request per instance. No redirects, proxies, raw error bodies or secrets in errors."""
     def __init__(self, url, key, timeout=30):
         self.parts = validate_url(url)
+        self.provider = provider_for(url)
         if not key:
             raise GatewayError("Missing gateway credential.")
         self.key = key
@@ -148,8 +213,9 @@ class OpenAITransport:
             conn.connect()
             if self.stopped.is_set():
                 raise GatewayError("Cancelled.")
-            headers = {"Authorization": "Bearer " + self.key, "Content-Type": "application/json",
-                       "X-FreeLLM-Cache": "off", "X-FreeLLM-Compress": "off"}
+            headers = {"Authorization": "Bearer " + self.key, "Content-Type": "application/json"}
+            if self.provider == "freellmapi":
+                headers.update({"X-FreeLLM-Cache": "off", "X-FreeLLM-Compress": "off"})
             conn.request("POST" if payload is not None else "GET",
                          self.parts.path.rstrip("/") + path,
                          body=json.dumps(payload).encode() if payload is not None else None,
@@ -193,18 +259,29 @@ class OpenAITransport:
                 self.conn = None
 
     def discover(self, ready=False):
-        data = next(self.events("/models?available=true" if ready else "/models"))
+        direct = self.provider != "freellmapi"
+        data = next(self.events("/models?available=true" if ready and not direct else "/models"))
+        if direct:
+            return [dict(id=x["id"], execution_status="listed") for x in data.get("data", [])
+                    if isinstance(x, dict) and listed_free_chat(self.provider, x)]
         return [dict(id=x["id"], execution_status=x.get("execution_status", "unknown"))
                 for x in data.get("data", []) if isinstance(x, dict)
                 and isinstance(x.get("id"), str) and MODEL_ID.fullmatch(x["id"])]
 
     def usage(self):
+        if self.provider != "freellmapi":
+            raise GatewayError("View usage and plan limits in the provider's own dashboard.")
         data = next(self.events("/usage"))
         return {k: data[k] for k in ("requests", "tokens") if type(data.get(k)) is int}
 
     def chat(self, model, messages, stream=False, tools=None):
+        if not named_model_allowed(self.provider, model):
+            raise GatewayError("This model is not allowed on the selected free-only provider route.")
         payload = {"model": model, "messages": OllamaClient._openai_messages(messages),
                    "max_tokens": 1024, "stream": stream}
+        if self.provider == "openrouter":
+            payload["provider"] = {"max_price": {"prompt": 0, "completion": 0},
+                                   "allow_fallbacks": False}
         if tools:
             payload["tools"] = tools
         if stream:
