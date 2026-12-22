@@ -1,4 +1,5 @@
 """Owner-gated, local-first specialist inference. No model output is executed here."""
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -104,33 +105,58 @@ def listed_free_chat(provider, item):
 
 
 def windows_credentials():
-    """No plaintext fallback. Installation of keyring is optional."""
+    """Use the native Windows vault without requiring keyring or pywin32."""
+    from apollo_gateway_credentials import WindowsCredentials
     try:
-        from keyring.backends.Windows import WinVaultKeyring
-        return WinVaultKeyring()
-    except Exception:
-        raise GatewayError("Windows Credential Manager unavailable; install keyring.") from None
+        return WindowsCredentials()
+    except (OSError, AttributeError):
+        raise GatewayError("Windows Credential Manager is unavailable in this session.") from None
+
+
+CREDENTIAL_SERVICE = "Apollo Intelligence Gateway"
 
 
 def credential_account(url):
+    # Keep the previous hash scheme so existing securely saved keys still work.
     validate_url(url)
     return hashlib.sha256(url.rstrip("/").encode()).hexdigest()
 
 
 def save_key(url, key):
-    if not key or not key.strip():
-        raise GatewayError("A nonempty key is required.")
+    account = credential_account(url)
+    if not isinstance(key, str) or not key.strip() or any(c.isspace() for c in key.strip()):
+        raise GatewayError("Enter a valid API key without spaces or line breaks.")
+    vault = windows_credentials()
     try:
-        windows_credentials().set_password("Apollo Intelligence Gateway", credential_account(url), key.strip())
-    except Exception:
-        raise GatewayError("Could not store credentials securely.") from None
+        vault.set_password(CREDENTIAL_SERVICE, account, key.strip())
+        if vault.get_password(CREDENTIAL_SERVICE, account) != key.strip():
+            raise GatewayError("Credential write could not be verified.")
+    except GatewayError:
+        raise
+    except (OSError, ValueError, UnicodeError):
+        raise GatewayError("Windows could not save the key. Check your Windows sign-in and Credential Manager.") from None
 
 
 def load_key(url):
+    account = credential_account(url)
+    vault = windows_credentials()
     try:
-        return windows_credentials().get_password("Apollo Intelligence Gateway", credential_account(url))
-    except Exception:
-        raise GatewayError("Could not read protected credentials.") from None
+        return vault.get_password(CREDENTIAL_SERVICE, account)
+    except (OSError, ValueError, UnicodeError):
+        raise GatewayError("Windows could not read the saved key. Check Credential Manager or re-enter the key.") from None
+
+
+def remove_key(url):
+    account = credential_account(url)
+    vault = windows_credentials()
+    try:
+        vault.delete_password(CREDENTIAL_SERVICE, account)
+        if vault.get_password(CREDENTIAL_SERVICE, account) is not None:
+            raise GatewayError("Credential deletion could not be verified.")
+    except GatewayError:
+        raise
+    except (OSError, ValueError, UnicodeError):
+        raise GatewayError("Windows could not remove the saved key.") from None
 
 
 @dataclass(frozen=True)
@@ -293,14 +319,14 @@ class Ledger:
     """Private metadata only. Reserve attempts before network access, including failures."""
     def __init__(self, path):
         self.path = str(path)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS attempts(
                 id INTEGER PRIMARY KEY, route TEXT, category TEXT, started REAL,
                 ok INTEGER, latency REAL, tokens INTEGER)""")
 
     def reserve(self, route, category):
         route_id = hashlib.sha256((route.url + "|" + route.provider + "|" + route.model).encode()).hexdigest()
-        with sqlite3.connect(self.path, timeout=5) as db:
+        with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             used = db.execute("SELECT count(*) FROM attempts WHERE route=? AND started>?",
                               (route_id, time.time()-86400)).fetchone()[0]
@@ -310,23 +336,23 @@ class Ledger:
                               (route_id, category, time.time())).lastrowid
 
     def finish(self, attempt, ok, latency, tokens=None):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("UPDATE attempts SET ok=?,latency=?,tokens=? WHERE id=?",
                        (int(ok), latency, tokens, attempt))
 
     def score(self, route, category):
         route_id = hashlib.sha256((route.url + "|" + route.provider + "|" + route.model).encode()).hexdigest()
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             success, delay = db.execute("SELECT avg(ok),avg(latency) FROM attempts WHERE route=? AND category=?",
                                         (route_id, category)).fetchone()
         return (0.5 if success is None else success, -(delay or 0))
 
     def history(self, limit=100):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             return db.execute("SELECT category,started,ok,latency,tokens FROM attempts ORDER BY id DESC LIMIT ?", (max(1,min(500,int(limit))),)).fetchall()
 
     def summary(self):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             return db.execute("SELECT category,count(*),sum(ok),avg(latency),sum(tokens) FROM attempts GROUP BY category").fetchall()
 
 

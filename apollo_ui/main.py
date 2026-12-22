@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from memory import MemoryStore
 from ollama_client import OllamaClient
-from apollo_gateway_page import GatewayPage
+from apollo_gateway_page import GatewayPage, GatewayKeySettings
 from apollo_git_restart import local_head, NOTICE_ENV, COMMIT
 from workers import ChatTask, ModuleRepairTask, ModuleActionTask
 from module_manager import ModuleManager
@@ -6463,6 +6463,9 @@ class ApolloWindow(QMainWindow):
         setup_layout.addWidget(open_gateway)
         setup_layout.addStretch()
         self.settings_tabs.addTab(self.settings_setup_tab, "Setup & Recovery")
+
+        self.settings_tabs.addTab(scroll_page(GatewayKeySettings(self.pages["Gateway"],
+            lambda: self.switch_page("Gateway"))), "API Keys")
 
         self.settings_tabs.addTab(scroll_page(AppearancePage(self.theme_controller.theme, self._apply_appearance)), "Appearance")
 

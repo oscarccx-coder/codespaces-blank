@@ -1,12 +1,75 @@
 import tempfile
 import json
 import time
+import sys
+import uuid
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 from apollo_intelligence_gateway import (GatewayError, IntelligenceGateway, Ledger,
-    Mode, OpenAITransport, PublicJob, Route, validate_url)
+    Mode, OpenAITransport, PublicJob, Route, validate_url, save_key, load_key, remove_key)
+
+
+class CredentialTests(unittest.TestCase):
+    @patch("apollo_intelligence_gateway.windows_credentials")
+    def test_verified_save_restart_provider_isolation_and_remove(self, factory):
+        records = {}
+        vault = factory.return_value
+        vault.set_password.side_effect = lambda s, a, k: records.__setitem__((s, a), k)
+        vault.get_password.side_effect = lambda s, a: records.get((s, a))
+        vault.delete_password.side_effect = lambda s, a: records.pop((s, a), None)
+        groq = "https://api.groq.com/openai/v1"
+        router = "https://openrouter.ai/api/v1"
+        save_key(groq, "groq-placeholder")
+        save_key(router, "router-placeholder")
+        self.assertEqual(load_key(groq + "/"), "groq-placeholder")
+        self.assertEqual(load_key(router), "router-placeholder")
+        remove_key(groq)
+        self.assertIsNone(load_key(groq))
+        self.assertEqual(load_key(router), "router-placeholder")
+        with self.assertRaisesRegex(GatewayError, "valid API key"):
+            save_key(groq, "invalid key")
+        with self.assertRaisesRegex(GatewayError, "endpoint"):
+            load_key("https://console.groq.com/keys")
+
+    @patch("apollo_intelligence_gateway.windows_credentials")
+    def test_failed_writes_and_reads_are_not_reported_as_saved(self, factory):
+        vault = factory.return_value
+        url = "https://api.groq.com/openai/v1"
+        vault.get_password.return_value = None
+        with self.assertRaisesRegex(GatewayError, "not be verified"):
+            save_key(url, "test-secret")
+        vault.get_password.side_effect = OSError("do not expose test-secret")
+        with self.assertRaisesRegex(GatewayError, "Windows could not read") as error:
+            load_key(url)
+        self.assertNotIn("test-secret", str(error.exception))
+
+    @unittest.skipUnless(sys.platform == "win32", "Native Windows vault only")
+    def test_native_windows_vault_roundtrip_and_legacy_isolation(self):
+        from apollo_gateway_credentials import WindowsCredentials
+        vault = WindowsCredentials()
+        service = "Apollo vault test " + uuid.uuid4().hex
+        # No production key, service or endpoint is touched.
+        try:
+            vault.set_password(service, "groq", "dummy-one")
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1312:
+                self.skipTest("Windows runner has no interactive credential session")
+            raise
+        try:
+            vault.set_password(service, "router", "dummy-two")
+            self.assertEqual(WindowsCredentials().get_password(service, "groq"), "dummy-one")
+            self.assertEqual(vault.get_password(service, "router"), "dummy-two")
+            vault.set_password(service, "groq", "dummy-replaced")
+            self.assertEqual(vault.get_password(service, "groq"), "dummy-replaced")
+            vault.delete_password(service, "groq")
+            self.assertIsNone(vault.get_password(service, "groq"))
+            self.assertEqual(vault.get_password(service, "router"), "dummy-two")
+        finally:
+            vault.delete_password(service, "groq")
+            vault.delete_password(service, "router")
+
 
 
 class GatewayTests(unittest.TestCase):
@@ -29,6 +92,18 @@ class GatewayTests(unittest.TestCase):
     def gateway(self, mode=Mode.CLOUD, routes=None, fallback=True):
         return IntelligenceGateway(self.local, self.ledger, routes or (self.route,),
                                    mode, fallback, self.key, self.factory)
+
+    def test_ledger_closes_connections_after_each_operation(self):
+        # Windows refuses to move a SQLite file with an open handle.
+        attempt = self.ledger.reserve(self.route, "science")
+        self.ledger.finish(attempt, True, 0.1)
+        self.ledger.score(self.route, "science")
+        self.ledger.history()
+        self.ledger.summary()
+        source = Path(self.ledger.path)
+        destination = source.with_name("closed.db")
+        source.rename(destination)
+        self.assertTrue(destination.exists())
 
     def test_default_local(self):
         self.assertEqual(self.gateway(Mode.LOCAL).consult(self.job)["message"]["content"], "local")
