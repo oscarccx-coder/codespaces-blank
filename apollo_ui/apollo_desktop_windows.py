@@ -38,6 +38,8 @@ class WindowLayoutStore:
     def save(self, key, normal, mode):
         if not KEY.fullmatch(key) or mode not in MODES:
             raise ValueError("Invalid application placement")
+        if key.startswith("file_window_"):
+            return
         next_values = dict(self.values, **{key: (*normal,mode)})
         if self.path:
             self.path.parent.mkdir(parents=True,exist_ok=True)
@@ -308,7 +310,7 @@ class DesktopWindowManager(QObject):
 
     def _initial(self,key):
         w,h=max(900,self.desktop.width()),max(600,self.desktop.height())
-        wide=key in ("Chat","Settings","Gateway","module::file_manager")
+        wide=key in ("Chat","Settings","Gateway","module::file_manager") or key.startswith("file_window_")
         width=min(w,max(min(620,w),round(w*(.80 if wide else .68))))
         height=min(h,max(min(440,h),round(h*(.86 if key=='module::file_manager' else .76))))
         offset=(len(self.windows)%5)*26
