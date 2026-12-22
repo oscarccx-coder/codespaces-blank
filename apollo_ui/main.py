@@ -40,6 +40,8 @@ from apollo_model_memory import PROFILES, normalize_profile, memory_advice
 from apollo_module_catalog import GROUPS, group_for, is_visible, main_app_for
 from apollo_core_activity import resolve_activity
 from apollo_home_core import ApolloSpeakCore
+from apollo_theme import Theme
+from apollo_theme_ui import AppearancePage, ThemeController
 from apollo_chat_voice import ChatWakeController
 
 
@@ -702,11 +704,13 @@ class ApolloWindow(QMainWindow):
         # Saved x/y may refer to a disconnected monitor. Geometry is centered
         # *after show()* when Qt knows the frame metrics and target display.
 
+        self.theme_controller = ThemeController(self, Theme.from_state(self.ui_state.get("appearance")))
         self.setStyleSheet(APP_STYLE)
 
         self._build_ui()
         self.rebuild_module_ui()
         self._restore_ui_state()
+        self.theme_controller.refresh()
 
         self.wake_status_button = QPushButton("Stop wake word")
         self.wake_status_button.setToolTip("Stop the wake-word microphone from any Apollo page.")
@@ -847,6 +851,7 @@ class ApolloWindow(QMainWindow):
                 "muted": bool(getattr(self, "speech_muted", False)),
             },
             "core_reduced_motion": bool(self.ui_state.get("core_reduced_motion", False)),
+            "appearance": self.theme_controller.theme.to_state(),
             "window": {
                 "x": geometry.x(),
                 "y": geometry.y(),
@@ -6419,6 +6424,8 @@ class ApolloWindow(QMainWindow):
         setup_layout.addStretch()
         self.settings_tabs.addTab(self.settings_setup_tab, "Setup & Recovery")
 
+        self.settings_tabs.addTab(AppearancePage(self.theme_controller.theme, self._apply_appearance), "Appearance")
+
         self.settings_tabs.currentChanged.connect(
             self._settings_tab_changed
         )
@@ -6431,6 +6438,12 @@ class ApolloWindow(QMainWindow):
         )
 
         return page
+
+    def _apply_appearance(self, theme):
+        self.theme_controller.refresh(theme)
+        if hasattr(self, "chat_workspace"):
+            self.chat_workspace.render()
+        self._queue_ui_state_save()
 
     def _settings_tab_changed(self, index):
         self._queue_ui_state_save()

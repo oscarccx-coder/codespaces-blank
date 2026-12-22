@@ -877,7 +877,9 @@ class ChatWorkspace(QWidget):
         if not messages:
             chunks = ["<h2>What shall we work on?</h2><p>Ask a question, attach a file, start research, or build something in Foundry.</p><p>Your projects, conversations and editable work stay together here.</p>"]
         bar = self.transcript.verticalScrollBar(); old = bar.value(); follow = old >= bar.maximum() - 40
-        self.transcript.setHtml("<html><body style='color:#e5f4ee;font-family:Segoe UI;font-size:14px;'>" + "".join(chunks) + "</body></html>")
+        document = "<html><body style='color:#e5f4ee;font-family:Segoe UI;font-size:14px;'>" + "".join(chunks) + "</body></html>"
+        controller = getattr(self.owner, "theme_controller", None)
+        self.transcript.setHtml(controller.theme.html(document) if controller else document)
         if follow or self.busy:
             bar.setValue(bar.maximum())
         else:
@@ -990,5 +992,6 @@ class ChatWorkspace(QWidget):
         self.store.close()
         if self.temp_store is not None:
             self.temp_store.close()
+
 
 
