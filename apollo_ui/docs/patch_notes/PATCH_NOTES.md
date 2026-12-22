@@ -1,3 +1,11 @@
+## 2026-12-22 — Borderless desktop, auto-hide taskbar and personal widgets
+
+- The desktop is now a full-bleed live core wallpaper with independent draggable shortcuts; the heading, search and application details are shown only in the application catalogue. Right-click the desktop for All applications, Desktop widgets, and Reset shortcut layout; right-click shortcuts to open or remove them.
+- The taskbar auto-hides by default. Move the pointer to its selected edge to reveal it, or press F10 for keyboard access. Its overlay never shifts the desktop or app layouts. Turn off Auto-hide taskbar in Menu to keep it docked, or choose a different edge. F11/Escape continue to control fullscreen.
+- Optional Apollo Chat and Clock widgets can be enabled in the desktop's right-click menu or the taskbar Menu. Drag a widget by its title, use Ctrl+arrows while its title is focused, or close it to hide it. Positions and visibility are saved separately in private local desktop state.
+- The chat widget mirrors the active conversation and draft, including live streaming. It uses the existing model, session and send action, and redirects staged files and canvas content to full Chat for review. It does not create another AI session or save a second transcript. Hidden widgets suspend their refresh timers.
+- Focused native Qt tests cover the borderless layout, all four overlay edges, idle hiding, fixed-dock fallback, widget dragging and persistence, shared chat draft and review behavior. Native Windows execution still requires a device-side check.
+
 ## 2026-12-22 — Full-screen Apollo workspace and configurable taskbar
 
 - Desktop and its backend application views use a true full-screen shell by default. The taskbar stays available while switching between apps; leaving for Speak restores the prior window state so Speak retains its own fullscreen control.
