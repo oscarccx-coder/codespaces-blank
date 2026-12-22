@@ -48,6 +48,7 @@ from apollo_theme_ui import AppearancePage, ThemeController
 from apollo_startup import StartupOverlay, startup_preferences, intro_enabled
 from apollo_ui_layout import scroll_page, wrap_long_labels
 from apollo_desktop_dock import DesktopDockHost
+from apollo_desktop_windows import DesktopWindowManager, WINDOW_STYLE
 from apollo_desktop import DesktopPage, DesktopTaskbar, DESKTOP_STYLE, normalize_taskbar_edge
 from apollo_ui_probe import UiProbe
 from apollo_chat_voice import ChatWakeController
@@ -726,7 +727,7 @@ class ApolloWindow(QMainWindow):
         # *after show()* when Qt knows the frame metrics and target display.
 
         self.theme_controller = ThemeController(self, Theme.from_state(self.ui_state.get("appearance")))
-        self.setStyleSheet(APP_STYLE + DESKTOP_STYLE)
+        self.setStyleSheet(APP_STYLE + DESKTOP_STYLE + WINDOW_STYLE)
 
         self._build_ui()
         self.rebuild_module_ui()
@@ -829,6 +830,9 @@ class ApolloWindow(QMainWindow):
         if not hasattr(self, "stack"):
             return "Hub"
         current = self.stack.currentWidget()
+        manager = getattr(self, "desktop_windows", None)
+        if manager is not None and current is self.pages.get("Apps"):
+            return manager.active_key or "Apps"
         for key, widget in self.pages.items():
             if widget is current:
                 return key
@@ -854,7 +858,7 @@ class ApolloWindow(QMainWindow):
     def _startup_target(self):
         # Do not change the restored page to play an animation.
         key = self._current_page_key()
-        if key == "Apps":
+        if self.stack.currentWidget() is self.desktop_page:
             return self.desktop_page.wallpaper
         if key == "Speak":
             return self.home_core.canvas
@@ -1181,6 +1185,11 @@ class ApolloWindow(QMainWindow):
             self.stack.addWidget(self.pages[name])
 
         right_layout.addWidget(self.stack, 1)
+        self.desktop_windows = DesktopWindowManager(self.desktop_page, self.stack,
+            STORAGE.state_file("shell/window_layout.json"))
+        self.desktop_windows.active_changed.connect(self._desktop_window_focused)
+        self.desktop_windows.close_requested.connect(self._close_desktop_view)
+        self.desktop_windows.write_error.connect(lambda msg: self.statusBar().showMessage(msg, 6000))
         self.desktop_taskbar = DesktopTaskbar(edge=self._desktop_taskbar_edge)
         self.desktop_taskbar.activated.connect(self._activate_desktop_key)
         self.desktop_taskbar.catalog_requested.connect(self._show_desktop_catalog)
@@ -1251,8 +1260,6 @@ class ApolloWindow(QMainWindow):
             self.open_module_app(key.split("::", 1)[1], exact=True)
         else:
             self.switch_page(key)
-            if key == "Apps":
-                self.desktop_page.show_desktop()
 
     def _refresh_desktop_catalog(self):
         if hasattr(self, "desktop_page"):
@@ -1277,21 +1284,39 @@ class ApolloWindow(QMainWindow):
         self.desktop_taskbar.favourites.setChecked(visible)
         self.desktop_taskbar.favourites.setEnabled(name != "Speak")
         self.desktop_dock_host.set_active(name != "Speak")
-        clean = name == "Apps" and self.desktop_page._board_active
+        on_desktop = self.stack.currentWidget() is self.desktop_page
+        clean = on_desktop and self.desktop_page._board_active
         self.workspace_content_layout.setContentsMargins(*((0, 0, 0, 0) if clean else (18, 14, 18, 14)))
         self.workspace_content_layout.setSpacing(0 if clean else 12)
         # Chat already has a composer; the taskbar replaces its redundant top
         # ask field so the conversation keeps its previous vertical space.
-        self.topbar.setVisible(name not in ("Chat", "Apps") and not (name == "Speak" and self.isFullScreen()))
+        self.topbar.setVisible(not on_desktop and name != "Chat" and not (name == "Speak" and self.isFullScreen()))
         self.desktop_taskbar.set_fullscreen(self.isFullScreen())
         title = self.sidebar_state.display_label(name, self.sidebar_default_labels.get(name, name))
         self.desktop_taskbar.select(name, title)
 
     def _close_desktop_view(self, key):
-        if self._current_page_key() == key:
-            self.switch_page("Apps")
+        # Return the exact existing page to the cache rather than destroying it.
+        self.desktop_windows.close(key)
         self.desktop_taskbar.forget(key)
-        # Keep widgets cached so form drafts and running jobs are not lost.
+        self._queue_ui_state_save()
+
+    def _desktop_window_focused(self, name):
+        if getattr(self, "_desktop_switching", False) or self.stack.currentWidget() is not self.desktop_page:
+            return
+        self._set_foreground_page(name)
+
+    def _set_foreground_page(self, name):
+        self.current_app_open = name.startswith("module::")
+        self.current_app_module_id = name.split("::", 1)[1] if self.current_app_open else None
+        self._sync_desktop_chrome(name)
+        if name == "System" and hasattr(self, "system_jobs_timer"):
+            self.refresh_gpu_status()
+            self.refresh_job_history()
+        self.speak_fullscreen_shortcut.setEnabled(name == "Speak")
+        self.desktop_fullscreen_shortcut.setEnabled(name != "Speak")
+        for n, button in self.nav_buttons.items():
+            button.setChecked(n == name)
         self._queue_ui_state_save()
 
     def _build_sidebar(self):
@@ -1601,19 +1626,25 @@ class ApolloWindow(QMainWindow):
             self.chat_workspace._entry_source = self.home_core.canvas if previous == "Speak" else None
         if name == "Speak" and previous == "Chat" and hasattr(self, "chat_workspace"):
             self.home_core.canvas.copy_motion_from(self.chat_workspace.core_header.canvas)
-        self.stack.setCurrentWidget(widget)
-        self.current_app_open = name.startswith("module::")
-        self.current_app_module_id = name.split("::", 1)[1] if self.current_app_open else None
-        self._sync_desktop_chrome(name)
+        self._desktop_switching = True
+        try:
+            if name == "Speak":
+                # Speak remains the original dedicated fullscreen voice view.
+                self.stack.setCurrentWidget(widget)
+            else:
+                self.stack.setCurrentWidget(self.desktop_page)
+                if name == "Apps":
+                    self.desktop_windows.show_desktop()
+                    self.desktop_page.show_desktop()
+                else:
+                    if not self.desktop_page._board_active:
+                        self.desktop_page.show_desktop()
+                    title = self.sidebar_state.display_label(name, self.sidebar_default_labels.get(name, name))
+                    self.desktop_windows.open(name, widget, title)
+        finally:
+            self._desktop_switching = False
+        self._set_foreground_page(name)
         self._apply_desktop_fullscreen(name, previous)
-        if name == "System" and hasattr(self, "system_jobs_timer"):
-            self.refresh_gpu_status()
-            self.refresh_job_history()
-        self.speak_fullscreen_shortcut.setEnabled(name == "Speak")
-        self.desktop_fullscreen_shortcut.setEnabled(name != "Speak")
-        for n, b in self.nav_buttons.items():
-            b.setChecked(n == name)
-        self._queue_ui_state_save()
 
     def top_search_send(self):
         text = self.search.text().strip()
@@ -3330,7 +3361,7 @@ class ApolloWindow(QMainWindow):
             return
 
     def open_module_app(self, module_id, *, exact=False):
-        """Open a module in the full-width desktop, without changing permissions."""
+        """Open a live module in a desktop window, without changing permissions."""
         module_id = str(module_id or "").strip()
         if not exact:
             module_id = main_app_for(module_id)
@@ -4392,6 +4423,7 @@ class ApolloWindow(QMainWindow):
     def _remove_dynamic_module_pages(self):
         for module_id, page in list(self.dynamic_module_pages.items()):
             key = f"module::{module_id}"
+            self.desktop_windows.close(key)
             self.pages.pop(key, None)
             self.desktop_taskbar.forget(key)
             if self.stack.indexOf(page) >= 0:
@@ -5846,7 +5878,7 @@ class ApolloWindow(QMainWindow):
         return page
 
     def _refresh_visible_jobs(self):
-        if self._current_page_key() == "System" and not self.isMinimized():
+        if self.pages.get("System") is not None and self.pages["System"].isVisible() and not self.isMinimized():
             self.refresh_job_history()
 
     def refresh_job_history(self):
@@ -5943,7 +5975,7 @@ class ApolloWindow(QMainWindow):
             self.hub_memory.setText("No memories stored yet.")
 
     def refresh_gpu_status(self):
-        if (self._closing or self._current_page_key() != "System"
+        if (self._closing or self.pages.get("System") is None or not self.pages["System"].isVisible()
                 or self.isMinimized() or not hasattr(self, "gpu_name_label")):
             return
         records = self.module_manager.try_ui_records("gpu_monitor")

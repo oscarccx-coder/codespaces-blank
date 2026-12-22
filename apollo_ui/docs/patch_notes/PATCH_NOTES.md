@@ -1,3 +1,11 @@
+## 2026-12-22 — Internal application windows on Apollo Desktop
+
+- Backend pages and enabled UI-capable modules now open as movable, resizable, independent internal windows on the personal desktop, with the live core wallpaper and widgets visible around them. Speak retains its dedicated voice view. Double-click the title to maximise/restore, use the three title buttons to minimise/maximise/close, drag the lower-right corner to resize, or snap to the left/right/top edge. The title's right-click menu also exposes snap and restore.
+- Several live applications can remain open simultaneously. Clicking or focusing a window brings it forward; clicking a taskbar item restores its existing window. Desktop minimises all windows. Closing returns the exact existing page to the cache, so drafts, selection and ongoing work are retained without another module instance or new permissions.
+- Normal geometry and maximise/snap modes persist locally in private shell state. The current restored page still opens on startup; the set of other open windows is session-local. Auto-hide taskbar, F11/Escape fullscreen, desktop shortcut arrangement, themes and startup animation remain intact.
+- File Manager uses the real installed dual-pane module, with adaptive filename columns and a compact splitter for the file preview and controls. Its actual filesystem operations, protection and permissions are unchanged. Smaller windows continue to use scroll hosts rather than squeezing controls.
+- Focused offscreen Qt tests cover multiple live windows, closing/reopening, minimise/restore, drag/resize/snap, saved geometry, focus, actual main routing and the real File Manager opening a temporary test document. Full application launch and native Windows drag/drop/audio still require device-side verification.
+
 ## 2026-12-22 — Apollo startup wordmark and continuous core handoff
 
 - The startup lettering is an original angular, chamfered vector wordmark instead of a generic system font. Each letter appears on its orbit, rolls clockwise off the ring and fades; no letters move into the centre or remain during the desktop reveal.
