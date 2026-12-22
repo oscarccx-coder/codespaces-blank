@@ -25,6 +25,7 @@ class ApolloCoreCanvas(QWidget):
         self.reduced_motion = False
         self.show_side_labels = True
         self.expanded = False
+        self.wallpaper = False
         self._phase = 0.0
         self._elapsed = 0.0
         self._ring_angle = 0.0
@@ -73,7 +74,8 @@ class ApolloCoreCanvas(QWidget):
 
     def _sync_timer(self):
         if self.isVisible() and not self.reduced_motion:
-            interval = 80 if self.activity.state == "idle" else 40
+            interval = ((125 if self.activity.state == "idle" else 60) if self.wallpaper
+                        else (80 if self.activity.state == "idle" else 40))
             if not self.timer.isActive() or self.timer.interval() != interval:
                 self.timer.start(interval)
         else:
@@ -173,7 +175,9 @@ class ApolloCoreCanvas(QWidget):
         energy = .06 + .10 * breath + .65 * voice_level
         # The same core, scaled to the available viewport in Speak mode.
         r = min(h * .235, w * .26, 360) if self.expanded else min(h * .265, w * .19, 92)
-        p.save(); p.translate(w / 2, h / 2 - 6)
+        if self.wallpaper:
+            r = min(h * .34, w * .24, 300)
+        p.save(); p.translate(w * (.61 if self.wallpaper else .5), h / 2 - 6)
 
         halo_r = r * (1.82 + .18 * breath)
         halo = QRadialGradient(QPointF(0, 0), halo_r)
