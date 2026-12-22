@@ -1,0 +1,43 @@
+name: Apollo hybrid server readiness
+on:
+  push:
+    paths:
+      - 'apollo_ui/apollo_server_link.py'
+      - 'apollo_ui/apollo_self_upgrade.py'
+      - 'apollo_ui/apollo_remote_xtts.py'
+      - 'apollo_ui/server/**'
+      - 'apollo_ui/modules/self_improvement_lab/**'
+      - 'apollo_ui/modules/voice_imprint_trainer/**'
+      - 'apollo_ui/tests/test_server_readiness.py'
+      - 'apollo_ui/tests/test_self_upgrade_candidates.py'
+      - 'apollo_ui/tests/test_remote_xtts.py'
+      - '.github/workflows/server-readiness.yml'
+  pull_request:
+    paths:
+      - 'apollo_ui/apollo_server_link.py'
+      - 'apollo_ui/apollo_self_upgrade.py'
+      - 'apollo_ui/apollo_remote_xtts.py'
+      - 'apollo_ui/server/**'
+      - 'apollo_ui/modules/self_improvement_lab/**'
+      - 'apollo_ui/modules/voice_imprint_trainer/**'
+      - 'apollo_ui/tests/test_server_readiness.py'
+      - 'apollo_ui/tests/test_self_upgrade_candidates.py'
+      - 'apollo_ui/tests/test_remote_xtts.py'
+      - '.github/workflows/server-readiness.yml'
+permissions:
+  contents: read
+jobs:
+  local-readiness:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'numpy>=1.26,<3'
+      - working-directory: apollo_ui
+        run: python -m unittest -v tests.test_server_readiness tests.test_self_upgrade_candidates tests.test_remote_xtts

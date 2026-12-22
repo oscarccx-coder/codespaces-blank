@@ -1,0 +1,7 @@
+# Example for a reviewed Ubuntu Ollama installation that already has user ollama.
+# Use as an override (systemctl edit ollama), not as a replacement service.
+[Service]
+Environment="OLLAMA_HOST=127.0.0.1:11434"
+Environment="OLLAMA_NO_CLOUD=1"
+Environment="OLLAMA_NUM_PARALLEL=1"
+Environment="OLLAMA_MAX_LOADED_MODELS=1"

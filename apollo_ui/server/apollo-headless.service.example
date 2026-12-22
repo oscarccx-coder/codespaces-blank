@@ -1,0 +1,18 @@
+# Install as a user-level service ONLY after reviewing the source bundle.
+# Replace /absolute/path/to/apollo-headless with your clean exported directory.
+[Unit]
+Description=Apollo private headless companion (experimental)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/absolute/path/to/apollo-headless
+ExecStart=/usr/bin/python3 /absolute/path/to/apollo-headless/apollo_pi.py --model qwen2.5-coder:7b --port 8766
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target
