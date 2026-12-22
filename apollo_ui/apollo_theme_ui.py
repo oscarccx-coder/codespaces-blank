@@ -6,7 +6,7 @@ from PySide6.QtCore import QObject, QEvent, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QApplication, QColorDialog, QComboBox, QHBoxLayout, QLabel, QPushButton,
-    QVBoxLayout, QWidget,
+    QVBoxLayout, QWidget, QCheckBox,
 )
 
 from apollo_theme import PRESETS, Theme
@@ -72,7 +72,7 @@ class ThemeController(QObject):
 
 
 class AppearancePage(QWidget):
-    def __init__(self, theme, apply):
+    def __init__(self, theme, apply, *, startup_state=None, startup_change=None, startup_preview=None):
         super().__init__()
         self.theme = theme
         self.apply = apply
@@ -114,6 +114,25 @@ class AppearancePage(QWidget):
         restore = QPushButton("Restore original Apollo colours")
         restore.clicked.connect(lambda: self._set_theme(Theme()))
         layout.addWidget(restore)
+        if startup_state is not None and startup_change is not None:
+            heading = QLabel("Startup")
+            heading.setStyleSheet("font-size:16px;font-weight:600;")
+            layout.addWidget(heading)
+            self.startup_animation = QCheckBox("Play startup animation")
+            self.startup_animation.setChecked(startup_state[0])
+            self.startup_animation.toggled.connect(lambda value: startup_change("startup_animation", value))
+            layout.addWidget(self.startup_animation)
+            self.startup_sound = QCheckBox("Play startup sound effect")
+            self.startup_sound.setChecked(startup_state[1])
+            self.startup_sound.toggled.connect(lambda value: startup_change("startup_sound", value))
+            layout.addWidget(self.startup_sound)
+            note = QLabel("The animation follows your colours, respects Reduce motion and skips sound when voice is muted.")
+            note.setWordWrap(True)
+            layout.addWidget(note)
+            if startup_preview is not None:
+                preview = QPushButton("Preview startup animation")
+                preview.clicked.connect(startup_preview)
+                layout.addWidget(preview)
         layout.addStretch()
         self._sync()
 
