@@ -1,0 +1,13 @@
+{
+  "id": "ai_discovery",
+  "name": "Apollo AI Discovery",
+  "version": "1.0.0",
+  "entrypoint": "module.py",
+  "class": "Module",
+  "description": "Discover public open-source AI projects, review licence and source evidence, clone approved pinned snapshots into private staging, and create Foundry integration proposals.",
+  "ui": {
+    "enabled": true,
+    "title": "AI Discovery",
+    "default_placement": "sidebar"
+  }
+}

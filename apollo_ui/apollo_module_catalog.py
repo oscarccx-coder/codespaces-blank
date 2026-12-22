@@ -11,6 +11,7 @@ MODULE_GROUPS = {
     "voice_imprint_trainer": "Advanced",
     "text_to_speech": "Advanced",
     "file_manager": "Everyday",
+    "ai_discovery": "Coding",
     "vehicle_diagnostics": "Everyday",
     "circuit_lab": "Everyday",
     "notification_center": "Everyday",
