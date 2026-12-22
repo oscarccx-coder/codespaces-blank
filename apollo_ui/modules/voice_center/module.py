@@ -43,6 +43,7 @@ class Module:
             QPushButton, QHBoxLayout
         )
 
+        from apollo_ui_layout import scroll_page
         page = QWidget(parent)
         root = QVBoxLayout(page)
         root.setSpacing(10)
@@ -74,7 +75,7 @@ class Module:
                 return
             try:
                 child = instance.build_ui(parent=tabs, ui_context=ui_context or {})
-                tabs.addTab(child, label)
+                tabs.addTab(scroll_page(child), label)
             except Exception as exc:
                 placeholder = QWidget()
                 layout = QVBoxLayout(placeholder)
@@ -86,7 +87,7 @@ class Module:
 
         add_module_tab("text_to_speech", "Voice Control & Selection")
         from apollo_voicestudio_ui import build_view as build_voicestudio
-        tabs.addTab(build_voicestudio(self.base, self.runtime, tabs), "VoiceStudio")
+        tabs.addTab(scroll_page(build_voicestudio(self.base, self.runtime, tabs)), "VoiceStudio")
         add_module_tab("voice_imprint_trainer", "Voice Imprint Lab")
         add_module_tab("capabilities", "Open-source Backends")
 
@@ -103,7 +104,7 @@ class Module:
         perf_layout.addWidget(perf_status)
         perf_layout.addLayout(row)
         perf_layout.addStretch(1)
-        tabs.addTab(perf, "Performance")
+        tabs.addTab(scroll_page(perf), "Performance")
 
         def refresh_perf():
             try:

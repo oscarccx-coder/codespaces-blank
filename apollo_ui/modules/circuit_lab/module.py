@@ -77,7 +77,7 @@ class Module:
             if not popout:
                 popout_button = QPushButton("Split-screen Companion")
                 top.addWidget(popout_button)
-                popout_button.clicked.connect(open_popout)
+                popout_button.clicked.connect(lambda: open_popout())
             launch_button = QPushButton("Launch CRUMB in Steam")
             top.addWidget(launch_button)
             root.addLayout(top)
@@ -337,12 +337,14 @@ class Module:
                 result.setPlainText(text)
 
             def open_popout():
-                window = build_page(popout=True)
+                from apollo_ui_layout import scroll_page
+                window = scroll_page(build_page(popout=True))
+                window.setWindowTitle("Apollo Circuit Lab | CRUMB Companion")
                 window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
                 screen = QGuiApplication.primaryScreen()
                 if screen:
                     rectangle = screen.availableGeometry()
-                    half = max(480, rectangle.width() // 2)
+                    half = min(rectangle.width(), max(320, rectangle.width() // 2))
                     window.setGeometry(rectangle.x(), rectangle.y(), half, rectangle.height())
                 window.show()
                 window.raise_()

@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from apollo_git_source_update import protected, run_update
 
@@ -60,6 +61,37 @@ class SourceUpdateTests(unittest.TestCase):
         self.assertIn("[UPDATED]", trace)
         self.assertEqual(private.read_bytes(), b"PRIVATE DATA - DO NOT DISCARD")
         self.assertEqual((self.install / "apollo_ui/module.py").read_text(), "version = 2\n")
+
+    def test_empty_upstream_commit_still_advances_head(self):
+        before = self.git(self.install, "rev-parse", "HEAD").stdout.strip()
+        self.git(self.author, "-c", "user.name=Apollo Tests", "-c", "user.email=test@example.invalid",
+                 "commit", "--allow-empty", "-m", "metadata update")
+        self.git(self.author, "push", "origin", "main")
+        code, trace = self.update(remote=True)
+        self.assertEqual(code, 0, trace)
+        self.assertIn("[AVAILABLE]", trace)
+        code, trace = self.update()
+        after = self.git(self.install, "rev-parse", "HEAD").stdout.strip()
+        self.assertEqual(code, 0, trace)
+        self.assertNotEqual(before, after)
+        self.assertIn("[INSTALLED HEAD] " + after, trace)
+
+    def test_backup_time_fetch_cannot_replace_inspected_commit(self):
+        from apollo_git_backup import snapshot
+        self.remote_edit("apollo_ui/module.py", "version = 2\n")
+        inspected = self.git(self.author, "rev-parse", "HEAD").stdout.strip()
+
+        def snapshot_then_refetch(*args, **kwargs):
+            result = snapshot(*args, **kwargs)
+            self.remote_edit("apollo_ui/storage/databases/apollo_memory.db", "unsafe incoming data")
+            self.git(self.install, "fetch", "origin", "main")
+            return result
+
+        with patch("apollo_git_backup.snapshot", side_effect=snapshot_then_refetch):
+            code, trace = self.update()
+        self.assertEqual(code, 0, trace)
+        self.assertEqual(self.git(self.install, "rev-parse", "HEAD").stdout.strip(), inspected)
+        self.assertEqual((self.install / "apollo_ui/storage/databases/apollo_memory.db").read_bytes(), b"initial")
 
     def test_read_only_check(self):
         self.remote_edit("apollo_ui/module.py", "version = 2\n")

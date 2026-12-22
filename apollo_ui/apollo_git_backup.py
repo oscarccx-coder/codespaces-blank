@@ -187,8 +187,11 @@ def snapshot(root: Path, backup_parent=None, *, relocate_recovery=False,
     }
     emit("[BACKUP] Writing SHA256-verified private snapshot outside Git...")
     try:
-        for rel, source, _ in items:
+        total = len(items) + len(extras)
+        for index, (rel, source, _) in enumerate(items, 1):
             manifest["private_files"][rel] = _copy_verified(source, destination / "files" / rel)
+            if index == total or index % max(1, total // 100) == 0:
+                emit(f"[BACKUP PROGRESS] {index}/{total} files verified")
         for rel in extras:
             manifest["recovery_files"][rel] = {
                 **_copy_verified(root / rel, destination / "relocated" / rel),

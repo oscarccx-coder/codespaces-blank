@@ -1,10 +1,10 @@
 {
   "id": "self_improvement_lab",
   "name": "Self-Improvement Lab",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "entrypoint": "module.py",
   "class": "Module",
-  "description": "Audits Apollo and stages coordinated multi-file improvement candidates; application remains user-approved.",
+  "description": "Audits and stages hash-bound changes; owner review exports a patch or isolated local candidate branch. No automatic execution, publication or installation.",
   "ui": {
     "enabled": true,
     "title": "Self-Improvement Lab",

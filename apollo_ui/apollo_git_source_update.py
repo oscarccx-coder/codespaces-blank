@@ -86,10 +86,10 @@ def changed_worktree_paths(root: Path) -> list[str]:
     return [path for path in paths if not _generated_bytecode(path)]
 
 
-def incoming_paths(root: Path) -> list[str]:
+def incoming_paths(root: Path, target: str = "FETCH_HEAD") -> list[str]:
     # --no-renames includes both old and new names in renames, avoiding
     # accidentally authorising a rename of private data.
-    data = git(root, "diff", "--name-only", "--no-renames", "-z", "HEAD", "FETCH_HEAD")
+    data = git(root, "diff", "--name-only", "--no-renames", "-z", "HEAD", target)
     return [part for part in data.decode("utf-8", errors="surrogateescape").split("\0") if part]
 
 
@@ -109,8 +109,8 @@ def run_update(root: Path, *, check_only: bool = False, check_remote: bool = Fal
         branch = git(root, "branch", "--show-current").decode().strip()
         if branch != "main":
             raise RuntimeError(f"Current branch is {branch!r}, not main. Switch branches manually.")
-        origin = git(root, "remote", "get-url", "origin").decode(errors="replace").strip()
-        emit(f"[INFO] Git origin: {origin}")
+        git(root, "remote", "get-url", "origin")
+        emit("[INFO] Git origin configured.")  # Never print an embedded credential.
         from apollo_git_backup import preview_backup, snapshot, restore_missing
         paths = changed_worktree_paths(root)
         blocked = [path for path in paths if not protected(path)]
@@ -149,13 +149,17 @@ def run_update(root: Path, *, check_only: bool = False, check_remote: bool = Fal
             emit("[CHECK] Read-only preflight completed. No Git fetch, pull or file changes.")
             return 0
         before = git(root, "rev-parse", "HEAD").decode().strip()
+        emit(f"[HEAD] {before}")
         emit("[UPDATE] Fetching origin/main...")
         git(root, "fetch", "--progress", "origin", "main", timeout=360)
-        ancestor = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD"],
+        target = git(root, "rev-parse", "FETCH_HEAD").decode().strip()
+        ancestor = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", before, target],
                                   capture_output=True, check=False)
         if ancestor.returncode != 0:
             raise RuntimeError("origin/main is not a fast-forward of local main. History was not overwritten.")
-        changed = incoming_paths(root)
+        emit(f"[TARGET] {target}")
+        needs_update = before != target
+        changed = incoming_paths(root, target)
         unsafe = [path for path in changed if protected(path)]
         if unsafe:
             emit(f"[STOPPED] Incoming update modifies {len(unsafe)} private runtime path(s). No files merged.")
@@ -164,13 +168,13 @@ def run_update(root: Path, *, check_only: bool = False, check_remote: bool = Fal
             emit("[FIX] Requires an explicit, reviewed data-preserving migration. No force reset or auto-stash.")
             return 3
         if check_remote:
-            if not changed:
+            if not needs_update:
                 emit("[UP-TO-DATE] Apollo source is already up to date.")
             else:
                 emit(f"[AVAILABLE] {len(changed)} code path(s) can be fast-forwarded from origin/main.")
             emit("[CHECK] This fetched upstream changes for comparison but did not merge them.")
             return 0
-        if not changed and not allowed:
+        if not needs_update and not allowed:
             emit("[UP-TO-DATE] Apollo source is already up to date.")
             return 0
         # A real update always gets an external SHA256-verified private-data snapshot
@@ -179,21 +183,28 @@ def run_update(root: Path, *, check_only: bool = False, check_remote: bool = Fal
         backup = snapshot(root, backup_parent, relocate_recovery=bool(allowed),
                           emit=emit)
         try:
-            if changed:
+            if needs_update:
                 emit(f"[UPDATE] Fast-forwarding {len(changed)} code path(s)...")
-                git(root, "merge", "--ff-only", "FETCH_HEAD", timeout=360)
+                # Another Git fetch can replace FETCH_HEAD while the backup is
+                # being written. Merge only the exact inspected commit.
+                if git(root, "rev-parse", "HEAD").decode().strip() != before:
+                    raise RuntimeError("Local HEAD changed during backup; please recheck the update.")
+                git(root, "merge", "--ff-only", target, timeout=360)
                 after = git(root, "rev-parse", "HEAD").decode().strip()
-                if before == after:
-                    raise RuntimeError("Git reported success but HEAD did not advance.")
-                emit(f"[UPDATED] Source advanced from {before[:12]} to {after[:12]}.")
+                if after != target or before == after:
+                    raise RuntimeError("Git reported success but HEAD does not match fetched origin/main.")
             else:
                 emit("[UP-TO-DATE] Apollo source is current; obsolete recovery "
                      "launchers were safely archived.")
         finally:
             # Even on a failed merge, recover only missing, previously verified
             # private data. No existing version is ever overwritten.
+            emit("[RESTORE] Verifying and recovering missing private files...")
             restore_missing(root, Path(backup["path"]), emit=emit)
         emit("[BACKUP LOCATION] " + backup["path"])
+        if needs_update:
+            emit(f"[UPDATED] Source advanced from {before[:12]} to {after[:12]}.")
+            emit(f"[INSTALLED HEAD] {after}")
         emit("[NEXT] Restart Apollo to load updated code if [UPDATED] is present.")
         return 0
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:

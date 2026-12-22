@@ -1831,6 +1831,7 @@ class Module:
         status = QLabel(
             "Voice Studio ready."
         )
+        status.setWordWrap(True)
         status.setStyleSheet(
             "color:#8ebbb4;"
         )

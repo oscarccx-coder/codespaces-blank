@@ -461,7 +461,8 @@ class Module(KnowledgeNodesMixin):
                 recent.setText("\n".join("• "+x for x in names) if names else "No stored memories yet.")
             except Exception as exc:
                 recent.setText(f"Memory Bank error: {exc}")
-        timer=QTimer(frame); timer.setInterval(1500); timer.timeout.connect(refresh); timer.start(); refresh()
+        from apollo_ui_probe import VisiblePoll
+        VisiblePoll(frame, 3000, refresh); refresh()
         return frame
 
     def run(self, action, arguments):

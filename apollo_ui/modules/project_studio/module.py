@@ -209,7 +209,8 @@ class Module:
         refresh_btn = QPushButton("Refresh")
         left_layout.addWidget(new_project)
         left_layout.addWidget(refresh_btn)
-        left.setMinimumWidth(190)
+        # Respect the actual layout minimum after the platform fonts are applied.
+        left.setMinimumWidth(0)
         split.addWidget(left)
 
         right = QWidget()
@@ -250,7 +251,7 @@ class Module:
         quick_actions.addWidget(QLabel("Select a project to add a change, or create a new one."))
         right_layout.addLayout(quick_actions)
         right_layout.addWidget(research_toggle)
-        session_controls = QHBoxLayout()
+        session_controls = QGridLayout()
         continuous_start = QPushButton("Start Continuous Build")
         continuous_start.setObjectName("foundryContinuousStart")
         continuous_pause = QPushButton("Pause")
@@ -261,9 +262,9 @@ class Module:
         continuous_stop.setObjectName("foundryContinuousStop")
         continuous_finish = QPushButton("I'm Happy / Review")
         continuous_finish.setObjectName("foundryContinuousFinish")
-        for control in (continuous_start, continuous_pause, continuous_resume, continuous_stop,
-                        continuous_finish):
-            session_controls.addWidget(control)
+        for index, control in enumerate((continuous_start, continuous_pause, continuous_resume, continuous_stop,
+                                         continuous_finish)):
+            session_controls.addWidget(control, index // 3, index % 3)
         right_layout.addLayout(session_controls)
         session_status = QLabel("Continuous mode: off. Docker tests require one explicit session approval.")
         session_status.setObjectName("foundryContinuousStatus")
@@ -346,7 +347,7 @@ class Module:
 
         tasks_tab = QWidget()
         tasks_layout = QVBoxLayout(tasks_tab)
-        task_buttons = QHBoxLayout()
+        task_buttons = QGridLayout()
         task_buttons.setSpacing(8)
         add_subtask = QPushButton("+ Subtask")
         change_request = QPushButton("Request a Change")
@@ -355,8 +356,8 @@ class Module:
         accept_task = QPushButton("Approve Draft")
         rework_task = QPushButton("Request Changes")
         retry_task = QPushButton("Retry / Reopen")
-        for button in (plan_subtasks, start_worker, accept_task, change_request):
-            task_buttons.addWidget(button)
+        for index, button in enumerate((plan_subtasks, start_worker, accept_task, change_request)):
+            task_buttons.addWidget(button, index // 2, index % 2)
         tasks_layout.addLayout(task_buttons)
         advanced_toggle = QPushButton("Show advanced task options")
         advanced_toggle.setCheckable(True)
@@ -408,14 +409,14 @@ class Module:
                               "These checks DO NOT launch generated software. A real GUI test remains required.")
         checks_intro.setWordWrap(True)
         checks_layout.addWidget(checks_intro)
-        checks_buttons = QHBoxLayout()
+        checks_buttons = QGridLayout()
         starter_btn = QPushButton("Create Starter UI")
         run_checks_btn = QPushButton("Run UI & Code Checks")
         run_checks_btn.setObjectName("primaryAction")
         fix_checks_btn = QPushButton("Request Fix for Failures")
         show_folder_btn = QPushButton("Open Project Folder")
-        for button in (starter_btn, run_checks_btn, fix_checks_btn, show_folder_btn):
-            checks_buttons.addWidget(button)
+        for index, button in enumerate((starter_btn, run_checks_btn, fix_checks_btn, show_folder_btn)):
+            checks_buttons.addWidget(button, index // 2, index % 2)
         checks_layout.addLayout(checks_buttons)
         checks_status = QLabel("No checks run. Add code and foundry.json, then run checks.")
         checks_status.setWordWrap(True)
@@ -435,7 +436,7 @@ class Module:
         )
         sandbox_intro.setWordWrap(True)
         sandbox_layout.addWidget(sandbox_intro)
-        sandbox_buttons = QHBoxLayout()
+        sandbox_buttons = QGridLayout()
         sandbox_unit = QPushButton("Run Tests in Sandbox")
         sandbox_ui = QPushButton("Test UI Buttons")
         sandbox_ui.setObjectName("foundrySandboxUiInteractions")
@@ -443,8 +444,8 @@ class Module:
         sandbox_fix = QPushButton("Send Failures to Worker")
         docker_check = QPushButton("Check Docker")
         docker_check.setObjectName("foundryCheckDocker")
-        for button in (sandbox_unit, sandbox_ui, sandbox_gui, sandbox_fix, docker_check):
-            sandbox_buttons.addWidget(button)
+        for index, button in enumerate((sandbox_unit, sandbox_ui, sandbox_gui, sandbox_fix, docker_check)):
+            sandbox_buttons.addWidget(button, index // 2, index % 2)
         sandbox_layout.addLayout(sandbox_buttons)
         sandbox_status = QLabel("No sandbox run recorded for this project.")
         sandbox_status.setWordWrap(True)

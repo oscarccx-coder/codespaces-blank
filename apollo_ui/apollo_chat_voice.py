@@ -1,6 +1,8 @@
 """Main-thread coordination of the Voice Agent and Apollo's chat composer."""
 import time
 
+_UNSPECIFIED = object()
+
 
 class ChatWakeController:
     def __init__(self, owner):
@@ -37,12 +39,13 @@ class ChatWakeController:
         agent.enable_from_ui(bool(enabled))
         self.agent = agent; self.target = None
 
-    def pump(self, speech):
+    def pump(self, speech, voice_record=_UNSPECIFIED):
         owner = self.owner
         workspace = getattr(owner, 'chat_workspace', None)
         if workspace is None: return
         header = workspace.core_header
-        record = owner.module_manager.get_module('voice_agent')
+        record = (owner.module_manager.get_module('voice_agent')
+                  if voice_record is _UNSPECIFIED else voice_record)
         agent = record.get('instance') if record and record.get('enabled') else None
         if self.agent is not None and self.agent is not agent:
             self.agent.enable_from_ui(False); self.agent = None

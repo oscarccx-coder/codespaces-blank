@@ -85,7 +85,7 @@ class Module:
     def build_ui(self, parent=None, ui_context=None):
         from PySide6.QtCore import Qt
         from PySide6.QtWidgets import (
-            QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+            QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton,
             QTabWidget, QTableWidget, QTableWidgetItem, QHeaderView,
             QInputDialog, QMessageBox, QPlainTextEdit,
         )
@@ -109,7 +109,7 @@ class Module:
 
         work_tab = QWidget()
         work_layout = QVBoxLayout(work_tab)
-        work_buttons = QHBoxLayout()
+        work_buttons = QGridLayout()
         refresh_work = QPushButton("Refresh")
         examples = QPushButton("Work Ideas")
         add_work = QPushButton("Create Draft")
@@ -117,8 +117,8 @@ class Module:
         delivered = QPushButton("Mark Delivered")
         paid = QPushButton("Record Payment")
         archive = QPushButton("Archive")
-        for button in (refresh_work, examples, add_work, approve, delivered, paid, archive):
-            work_buttons.addWidget(button)
+        for index, button in enumerate((refresh_work, examples, add_work, approve, delivered, paid, archive)):
+            work_buttons.addWidget(button, index // 3, index % 3)
         work_layout.addLayout(work_buttons)
         work_table = QTableWidget(0, 5)
         work_table.setHorizontalHeaderLabels(
@@ -142,13 +142,13 @@ class Module:
         balance = QLabel("Upgrade fund: £0.00")
         balance.setStyleSheet("font-size: 19px; font-weight: 700;")
         money_layout.addWidget(balance)
-        fund_buttons = QHBoxLayout()
+        fund_buttons = QGridLayout()
         refresh_fund = QPushButton("Refresh")
         goal = QPushButton("Set Upgrade Target")
         deposit = QPushButton("Record Deposit")
         withdraw = QPushButton("Record Withdrawal")
-        for button in (refresh_fund, goal, deposit, withdraw):
-            fund_buttons.addWidget(button)
+        for index, button in enumerate((refresh_fund, goal, deposit, withdraw)):
+            fund_buttons.addWidget(button, index // 2, index % 2)
         money_layout.addLayout(fund_buttons)
         fund_info = QPlainTextEdit()
         fund_info.setReadOnly(True)

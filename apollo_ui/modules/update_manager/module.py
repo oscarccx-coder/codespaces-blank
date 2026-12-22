@@ -47,7 +47,8 @@ class Module:
             if (self.base.parent / ".git").exists() or (self.base / ".git").exists():
                 from apollo_git_source_update import run_update
                 messages = []
-                exit_code = run_update(self.base.parent, check_remote=True, emit=messages.append)
+                checkout = self.base.parent if (self.base.parent / ".git").exists() else self.base
+                exit_code = run_update(checkout, check_remote=True, repair_recovery=True, emit=messages.append)
                 return {"ok": exit_code == 0, "mode": "git-main",
                         "available": exit_code == 0 and any("[AVAILABLE]" in item for item in messages),
                         "error": None if exit_code == 0 else "\n".join(messages[-8:]),
@@ -65,8 +66,11 @@ class Module:
     def build_ui(self, parent=None, ui_context=None):
         import hashlib
         import json
+        import os
+        import subprocess
         import threading
-        from PySide6.QtCore import QObject, Signal, QTimer, QProcess
+        from PySide6.QtGui import QTextCursor
+        from PySide6.QtCore import QObject, Signal, QTimer, QProcess, QProcessEnvironment
         from PySide6.QtWidgets import (
             QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QComboBox,
             QPushButton, QCheckBox, QPlainTextEdit, QFileDialog, QMessageBox,
@@ -145,7 +149,7 @@ class Module:
         channel_row.addWidget(channel, 1)
         layout.addLayout(channel_row)
 
-        actions = QHBoxLayout()
+        actions = QVBoxLayout()
         combined_btn = QPushButton("Update Apollo")
         combined_btn.setMinimumHeight(44)
         combined_btn.setObjectName("primaryAction")
@@ -154,7 +158,6 @@ class Module:
         git_btn = QPushButton("Update from Git (main)")
         git_btn.setMinimumHeight(44)
         actions.addWidget(git_btn)
-        actions.addStretch()
         layout.addLayout(actions)
 
         save_btn = QPushButton("Save update settings")
@@ -179,14 +182,20 @@ class Module:
         progress = QLabel("No update operation running.")
         progress.setWordWrap(True)
         progress.setAccessibleName("Update activity and error status")
+        progress.setObjectName("updateActivity")
         layout.addWidget(progress)
         progress_bar = QProgressBar()
         progress_bar.setRange(0, 100)
         progress_bar.setValue(0)
         progress_bar.setFormat("%p% downloaded")
-        progress_bar.setAccessibleName("Update download progress")
+        progress_bar.setAccessibleName("Update progress")
+        progress_bar.setObjectName("updateProgressBar")
         progress_bar.hide()
         layout.addWidget(progress_bar)
+        restart_btn = QPushButton("Restart Apollo now")
+        restart_btn.setObjectName("gitRestartNow")
+        restart_btn.hide()
+        layout.addWidget(restart_btn)
         advanced_toggle.setToolTip("Settings, signing-key setup and diagnostic information.")
         layout.addWidget(advanced_toggle)
         # Verified external backups are mandatory for Git source updates.
@@ -231,7 +240,7 @@ class Module:
         state = {"busy": False}
         controls = (git_btn, save_btn, check_btn, stage_btn, install_btn,
                     combined_btn, trust_github_btn, trust_local_btn, token_button,
-                    backup_preview_btn, restore_missing_btn)
+                    backup_preview_btn, restore_missing_btn, restart_btn)
         window = (ui_context or {}).get("apollo_window") if isinstance(ui_context, dict) else None
 
         def pretty(data):
@@ -249,13 +258,14 @@ class Module:
             channel.setCurrentText(str(settings.get("channel", "stable")))
             auto_check.setChecked(bool(settings.get("auto_check", False)))
             git_checkout = is_git_checkout()
-            combined_btn.setText("Update Apollo (Git main)" if git_checkout else "Update Apollo (Signed)")
+            combined_btn.setText("Update & restart (Git main)" if git_checkout else "Update Apollo (Signed)")
             check_btn.setText("Check Git main" if git_checkout else "Check signed releases")
             combined_btn.setToolTip(
                 "Safely fast-forward origin/main without touching runtime data."
                 if git_checkout else
                 "Requires a published, verified signed release and trusted key."
             )
+            git_btn.setVisible(not git_checkout)  # Combined button uses exactly the same Git path.
             git_btn.setText("Update from Git (main)" if git_checkout
                             else "Install Git source (no release)")
             git_btn.setToolTip(
@@ -310,6 +320,8 @@ class Module:
                     QMessageBox.warning(page, "Update settings", str(exc))
                     return
             set_busy(True)
+            progress_bar.setRange(0, 100)
+            progress_bar.setFormat("%p% downloaded")
             progress_bar.setValue(0)
             progress_bar.setVisible(kind in {"stage", "combined"})
             progress.setText("Checking signed releases..." if kind == "check"
@@ -502,7 +514,8 @@ class Module:
         # Run the trusted local Git client without a shell; never execute remote scripts.
         git_process = QProcess(page)
         git_process.setProcessChannelMode(QProcess.MergedChannels)
-        git_state = {"output": "", "changed": False, "mode": "update"}
+        git_state = {"output": "", "pending": "", "changed": False, "mode": "update",
+                     "outcome": None, "installed": None, "head": None, "target": None, "phase": 0}
 
         def git_install():
             if state["busy"]:
@@ -535,9 +548,7 @@ class Module:
             ) != QMessageBox.Yes:
                 return
             set_busy(True)
-            git_state["mode"] = "install"
-            git_state["output"] = ""
-            git_state["changed"] = False
+            reset_git_state("install")
             progress_bar.setRange(0, 0)
             progress_bar.setVisible(True)
             progress.setText("Downloading Apollo Git source beside the current installation...")
@@ -553,129 +564,221 @@ class Module:
                 progress_bar.hide()
                 progress.setText("Could not start Git source installation.")
 
+        def git_phase(step, title):
+            # The bar represents completed/active workflow checkpoints, not
+            # imaginary transfer bytes. Its value never moves backwards.
+            git_state["phase"] = max(git_state["phase"], step)
+            progress_bar.setRange(0, 6)
+            progress_bar.setValue(git_state["phase"])
+            progress_bar.setFormat("Step %v of %m")
+            progress.setText(title)
+
+        def reset_git_state(mode):
+            git_state.update(output="", pending="", changed=False, mode=mode,
+                             outcome=None, installed=None, head=None, target=None, phase=0)
+
         def git_update(check_remote=False):
-            if state["busy"]:
+            if state["busy"] or (window is not None and getattr(window, "_git_update_running", False)):
                 return
-            checkout = self.base
             if not is_git_checkout():
                 if not check_remote:
                     git_install()
                 return
+            checkout = self.base.parent if (self.base.parent / ".git").exists() else self.base
+            script = self.base / "apollo_git_source_update.py"
+            if not script.is_file():
+                progress.setText("Git updater unavailable: " + str(script))
+                return
+            from apollo_update import updater_python
+            try:
+                python = updater_python(self.base)
+            except RuntimeError as exc:
+                progress.setText(str(exc))
+                return
             if not check_remote:
                 from apollo_git_backup import default_backup_parent
-                destination = default_backup_parent(self.base.parent)
+                destination = default_backup_parent(checkout)
                 if QMessageBox.question(
-                    page, "Back up private files and update Apollo",
-                    "Close any other Apollo processes and background workers before updating.\n\n"
-                    "Apollo will create a new SHA256-verified private backup OUTSIDE Git at:\n" +
-                    str(destination) + "\n\n"
-                    "It can archive only two known, UNTRACKED recovery launchers that "
-                    "currently block your update. No other code edits will be moved.\n\n"
-                    "The update is fast-forward only. On completion it automatically "
-                    "restores MISSING private files, but never replaces existing data.\n"
-                    "Backups are local and UNENCRYPTED. Proceed?",
+                    page, "Update and restart Apollo",
+                    "Apollo will fetch Git main, create a SHA256-verified private backup OUTSIDE Git at:\n"
+                    + str(destination) + "\n\n"
+                    "Only two known untracked recovery launchers can be archived. "
+                    "No other code or existing private data is overwritten. "
+                    "Backups are local and UNENCRYPTED.\n\n"
+                    "Close any other Apollo processes. If new code is verified, "
+                    "Apollo will automatically close and restart. Continue?",
                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
                 ) != QMessageBox.Yes:
                     return
+                # Do not start an update while an active user request is still
+                # writing its chat state. The backup independently verifies files.
+                workspace = getattr(window, "chat_workspace", None)
+                gateway = getattr(window, "pages", {}).get("Gateway") if window is not None else None
+                if (workspace is not None and (workspace.busy or workspace.io_busy)) or (
+                        gateway is not None and gateway.thread is not None):
+                    progress.setText("Finish the current chat or Gateway request before updating.")
+                    return
             set_busy(True)
-            git_state["mode"] = "update"
             state["git_check"] = bool(check_remote)
-            git_state["output"] = ""
-            git_state["changed"] = False
-            progress_bar.setRange(0, 0)  # Git provides no reliable byte total.
-            progress_bar.setVisible(True)
-            progress.setText("Checking Git main without installing..." if check_remote
-                             else "Updating Apollo from origin/main...")
-            script = self.base / "Setup" / "13_UPDATE_GIT_MAIN.bat"
-            if not script.is_file():
-                set_busy(False)
-                progress_bar.hide()
-                QMessageBox.warning(page, "Git updater unavailable", "Missing script: " + str(script))
-                return
+            if window is not None:
+                window._git_update_running = True
+            reset_git_state("update")
+            restart_btn.hide()
+            output.clear()
+            progress_bar.show()
+            git_phase(1, "Checking Apollo installation…")
+            # Use the trusted Python helper directly. This avoids cmd quoting,
+            # BAT errorlevel propagation and the hidden 'Press any key' pause.
             git_process.setWorkingDirectory(str(checkout))
-            git_process.setProgram("cmd.exe")
-            # QProcess quotes every normal argument for CreateProcessW. That
-            # extra quoting breaks cmd.exe /c when the BAT path has spaces.
-            # Native arguments express exactly: /d /s /c ""path" --no-pause"
-            # Windows forbids literal quotes in filesystem path components.
-            git_process.setArguments([])
-            git_process.setNativeArguments(
-                '/d /s /c ""' + str(script) + '" ' +
-                ('--check-remote ' if check_remote else '--repair-recovery ') +
-                '--no-pause"'
-            )
+            git_process.setProgram(python)
+            if os.name == "nt":
+                git_process.setNativeArguments("")
+            env = QProcessEnvironment.systemEnvironment()
+            env.insert("GIT_TERMINAL_PROMPT", "0")
+            env.insert("GCM_INTERACTIVE", "Never")
+            env.insert("PYTHONUNBUFFERED", "1")
+            git_process.setProcessEnvironment(env)
+            args = ["-u", str(script), "--root", str(checkout), "--repair-recovery", "--no-pause"]
+            if check_remote:
+                args.append("--check-remote")
+            git_process.setArguments(args)
             git_process.start()
-            if not git_process.waitForStarted(1500):
-                set_busy(False)
-                progress_bar.hide()
-                progress.setText("Git could not start. Check that Git for Windows is installed.")
 
-        def git_output():
-            chunk = bytes(git_process.readAllStandardOutput()).decode("utf-8", errors="replace")
-            git_state["output"] = (git_state["output"] + chunk)[-24000:]
-            lines = git_state["output"].replace("\r", "\n").splitlines()
-            if lines:
-                progress.setText(lines[-1][:220])
-                output.setPlainText("\n".join(lines[-120:]))
-            if "[UPDATED]" in git_state["output"]:
+        def parse_git_line(line):
+            if line.startswith("[HEAD] "):
+                git_state["head"] = line.split()[-1]
+            elif line.startswith("[TARGET] "):
+                git_state["target"] = line.split()[-1]
+            elif line.startswith("[UPDATE] Fetching"):
+                git_phase(2, "Fetching latest Apollo code from GitHub…")
+            elif line.startswith("[BACKUP] Writing"):
+                git_phase(3, "Backing up and verifying private files…")
+            elif line.startswith("[BACKUP PROGRESS]"):
+                progress.setText("Backing up private files… " + line.removeprefix("[BACKUP PROGRESS] "))
+            elif line.startswith("[UPDATE] Fast-forwarding"):
+                git_phase(4, "Installing Apollo source update…")
+            elif line.startswith(("[RESTORE]", "[RESTORE CHECK]")):
+                git_phase(5, "Checking and restoring missing private files…")
+            elif line.startswith("[INSTALLED HEAD] "):
+                git_state["installed"] = line.split()[-1]
+            elif line.startswith("[UPDATED]"):
                 git_state["changed"] = True
+                git_state["outcome"] = "updated"
+            elif line.startswith("[AVAILABLE]"):
+                git_state["outcome"] = "available"
+            elif line.startswith("[UP-TO-DATE]"):
+                git_state["outcome"] = "current"
+            elif line.startswith(("[STOPPED]", "[ERROR]")):
+                progress.setText(line)
 
-        def git_finished(exit_code, _status):
-            git_output()
+        def git_output(final=False):
+            chunk = bytes(git_process.readAllStandardOutput()).decode("utf-8", errors="replace")
+            git_state["output"] = (git_state["output"] + chunk)[-48000:]
+            # A QProcess signal can split an output marker in the middle.
+            text = git_state["pending"] + chunk.replace("\r", "\n")
+            lines = text.split("\n")
+            git_state["pending"] = lines.pop() if not final else ""
+            for line in lines:
+                if git_state["mode"] == "update":
+                    parse_git_line(line)
+            output.setPlainText(git_state["output"].replace("\r", "\n"))
+            output.moveCursor(QTextCursor.End)
+
+        def restart_apollo():
+            if state.get("restarting"):
+                return
+            state["restarting"] = True
+            commit = git_state["installed"]
+            if window is None or not commit:
+                progress.setText("Update installed. Restart required — close and start Apollo manually.")
+                state["restarting"] = False
+                return
+            from apollo_git_restart import schedule_restart
+            worker = None
+            try:
+                worker = schedule_restart(self.base, commit)
+                # Close may be vetoed by an ongoing chat/gateway operation.
+                # Never leave a helper waiting to start another instance then.
+                if not window.close():
+                    worker.terminate()
+                    worker.wait(timeout=5)
+                    raise RuntimeError("Apollo is still busy. Finish the current operation and select Restart Apollo now.")
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+                state["restarting"] = False
+                set_busy(False)
+                restart_btn.show()
+                progress.setText("Update installed. Restart required: " + str(exc))
+
+        restart_btn.clicked.connect(restart_apollo)
+
+        def request_restart(commit):
+            git_state["installed"] = commit
+            restart_btn.show()
+            if window is None:
+                git_phase(6, "Update installed. Restart required — close and start Apollo manually.")
+                progress_bar.setFormat("Installed — restart required")
+                return
+            set_busy(True)
+            git_phase(6, "Update complete. Restarting Apollo…")
+            progress_bar.setFormat("Restarting Apollo…")
+            # Give Qt a paint cycle so the final notice is visible. Approval
+            # was already collected before the combined update began.
+            QTimer.singleShot(800, restart_apollo)
+
+        def git_finished(exit_code, exit_status):
+            git_output(final=True)
+            if window is not None:
+                window._git_update_running = False
             set_busy(False)
-            progress_bar.setRange(0, 100)
-            progress_bar.setValue(100 if exit_code == 0 else 0)
-            if exit_code != 0:
-                operation = "Git source download" if git_state["mode"] == "install" else "Git update"
-                progress.setText(operation + " failed. See the details below.")
-                QMessageBox.warning(page, "Apollo source operation failed",
-                                    operation + " did not complete. Check the output under Advanced options. "
-                                    "Existing Apollo files were not intentionally discarded.")
+            if exit_code != 0 or exit_status != QProcess.NormalExit:
+                progress_bar.setFormat("Stopped — review details")
+                progress.setText("Git operation stopped. No successful update confirmed. Review the Git output below.")
                 advanced_panel.show()
                 return
             if git_state["mode"] == "install":
                 destination = self.base.parent.parent / "Apollo-Git"
+                progress_bar.setRange(0, 100)
+                progress_bar.setValue(100)
+                progress_bar.setFormat("Source downloaded")
                 progress.setText("Git source downloaded to " + str(destination) +
                                  ". Install dependencies before starting that copy.")
                 advanced_panel.show()
-                QMessageBox.information(
-                    page, "Git source ready",
-                    "The Git-connected Apollo source is available at:\n"
-                    + str(destination) +
-                    "\n\nRun apollo_ui\\Setup\\01_INSTALL_APOLLO.bat there once, "
-                    "then apollo_ui\\Setup\\02_START_APOLLO.bat. "
-                    "Future updates use Update from Git (main) inside the new installation. "
-                    "Your previous Apollo data was not migrated or modified."
-                )
+                QMessageBox.information(page, "Git source ready",
+                    "The separate Git checkout is ready. Run Setup/01_INSTALL_APOLLO.bat, then Setup/02_START_APOLLO.bat. "
+                    "Previous Apollo data was not migrated or modified.")
                 return
-            if state.get("git_check") and "[AVAILABLE]" in git_state["output"]:
-                progress.setText("New Apollo code available. Click Update Apollo to install.")
-                return
-            if "[UP-TO-DATE]" in git_state["output"] and not git_state["changed"]:
-                progress.setText("Apollo source is already up to date.")
-                return
-            if not git_state["changed"]:
-                progress.setText("No code was installed. Review the Git check details.")
-                return
-            progress.setText("New Apollo source received. Restart required to load changes.")
-            answer = QMessageBox.question(page, "Restart Apollo?",
-                "Apollo source updated. Restart Apollo now to load the new code?",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
-            if answer == QMessageBox.Yes:
-                import subprocess
-                import sys
-                launcher = self.base / "Setup" / "02_START_APOLLO.bat"
-                try:
-                    if not launcher.is_file():
-                        raise FileNotFoundError(str(launcher))
-                    if window is None:
-                        raise RuntimeError("Apollo main window is unavailable.")
-                    subprocess.Popen(["cmd.exe", "/d", "/s", "/c", f'call "{launcher}"'], cwd=str(self.base),
-                                     creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
-                    QTimer.singleShot(200, window.close)
-                except (OSError, RuntimeError) as exc:
-                    QMessageBox.warning(page, "Restart manually",
-                                        "Source updated; please close Apollo and start it again.\\n" + str(exc))
+            outcome = git_state["outcome"]
+            if outcome == "available" and state.get("git_check"):
+                git_phase(6, "New Apollo code available. Choose Update & restart to install.")
+                progress_bar.setFormat("Check complete")
+            elif outcome == "current":
+                # A previous external update can advance disk HEAD while this
+                # Apollo process continues to run old imported code.
+                running = getattr(window, "_running_git_commit", None)
+                head = git_state["head"]
+                if running and head and running != head and not state.get("git_check"):
+                    request_restart(head)
+                else:
+                    git_phase(6, "Apollo is already up to date. No new code installed.")
+                    progress_bar.setFormat("Up to date")
+            elif (outcome == "updated" and not state.get("git_check")
+                  and git_state["installed"] and git_state["installed"] == git_state["target"]
+                  and git_state["installed"] != git_state["head"]):
+                request_restart(git_state["installed"])
+            else:
+                progress_bar.setFormat("Unverified result")
+                progress.setText("Git exited successfully but no verified update result was reported. "
+                                 "No restart was attempted. Review the details.")
+                advanced_panel.show()
+
+        def git_error(error):
+            if error == QProcess.FailedToStart:
+                if window is not None:
+                    window._git_update_running = False
+                set_busy(False)
+                progress_bar.setFormat("Could not start Git updater")
+                progress.setText("Git updater could not start: " + git_process.errorString())
+                advanced_panel.show()
 
         def preview_git_backup():
             if state["busy"]:
@@ -723,6 +826,7 @@ class Module:
         restore_missing_btn.clicked.connect(restore_from_private_backup)
         git_process.readyReadStandardOutput.connect(git_output)
         git_process.finished.connect(git_finished)
+        git_process.errorOccurred.connect(git_error)
         git_btn.clicked.connect(git_update)
 
         def do_install():

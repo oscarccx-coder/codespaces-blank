@@ -153,8 +153,10 @@ class HomeCoreWidgetTests(unittest.TestCase):
         speech = Mock(); speech._speech_process = None
         speech._speech_status.return_value = {"worker_alive": False, "state": "idle"}
         trainer = Mock(); trainer.playback_activity.return_value = {"playing": False, "level": 0}
-        host.module_manager.get_module.side_effect = lambda mid: {
-            "enabled": True, "instance": speech if mid == "text_to_speech" else trainer}
+        host.module_manager.try_ui_records.return_value = {
+            "text_to_speech": {"enabled": True, "instance": speech},
+            "voice_imprint_trainer": {"enabled": True, "instance": trainer},
+        }
         refresh = lambda: scope["_refresh_home_core"](host)
         refresh(); self.assertEqual(self.panel.canvas.activity.state, "thinking")
         host.chat_workspace.active_core_tool = "web_explorer__search"

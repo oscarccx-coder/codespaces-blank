@@ -1,3 +1,20 @@
+## 2026-12-22 — Internal Git update and restart / Speak model controls
+
+- The internal Update Centre invokes the same guarded Python Git updater directly, avoiding batch quoting and hidden pause problems. The Git result now distinguishes an available update, an already-current checkout, an actual verified commit advance, and a failed or unverified operation.
+- The visible progress bar follows real check, fetch, backup, install, restore and restart stages. Backup counts and diagnostic output are shown without pretending to know a Git download byte total.
+- Update & restart asks once, waits for the verified private-data backup and fast-forward, then closes Apollo gracefully. A detached restart helper waits for the old PID to exit, checks the installed commit, and launches Apollo; the new window confirms its commit. A busy close veto leaves a retry button.
+- Speak Centre exposes the active chat model (including models at the configured private Ollama tunnel) and already-discovered Gateway specialist model. The two selectors explicitly remain separate; specialist selection never shares chat history or bypasses public-job approval.
+- An installation with the old broken internal updater may need the existing numbered Setup/13_UPDATE_GIT_MAIN.bat once with Apollo closed, then Setup/02_START_APOLLO.bat. Do not reset local edits or private data.
+
+## 2026-12-22 — Hybrid cloud readiness and desktop quality audit (candidate)
+
+- Keep AI inference/XTTS optional on a private server while the Windows interface and runtime data stay local; the owner explicitly approves remote requests. No server has been purchased or deployed.
+- Core forms and dense module tabs scroll rather than reducing controls below their useful sizes. Settings, System, Workshop, Modules, Files, Growth Lab, Foundry and Voice Center received layout corrections; Circuit Lab now opens and its split-screen window scrolls.
+- Model/connection and NVIDIA telemetry run in single-flight background probes; idle display polling stops when panels are hidden; visual activity reads nonblocking module snapshots.
+- Added real offscreen Qt desktop regression coverage, including compact and normal windows, nested tabs and display scaling. Existing XTTS tests compare actual Windows file identity, not alternate path spellings.
+- Updated stale tests for the current voice persona, adjustable XTTS splitting, private installer and signed/Git update controls. Full Windows hardware, actual GPU inference, remote voice and interactive device checks remain deployment acceptance tasks.
+- See `docs/architecture/DESKTOP_QUALITY_AUDIT.md` and `docs/architecture/HYBRID_CLOUD_AND_SELF_UPGRADE.md`.
+
 ## 2026-11-13 — Animated Chat core and local wake word
 
 - Chat keeps the green animated core above the conversation; opening Chat shrinks the core into its header as the transcript fades in.

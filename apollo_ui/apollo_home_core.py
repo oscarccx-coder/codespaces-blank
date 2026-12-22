@@ -5,7 +5,7 @@ import time
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal, Property, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget, QCheckBox, QPlainTextEdit
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget, QCheckBox, QPlainTextEdit, QSizePolicy
 
 from apollo_core_activity import CoreActivity, speech_motion_level
 from apollo_theme import Theme
@@ -343,6 +343,10 @@ class ApolloSpeakCore(ApolloHomeCore):
         self.canvas.expanded = True
         self.canvas.show_side_labels = False
         self.canvas.setMinimumHeight(170)
+        # The painted sphere is responsive; it can yield height before any
+        # model, microphone or message control is pushed outside the viewport.
+        self.canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         layout = self.layout()
         self.fullscreen = QPushButton("Full screen")
         self.fullscreen.setToolTip("Toggle true full screen (F11). Escape exits full screen.")
@@ -373,6 +377,10 @@ class ApolloSpeakCore(ApolloHomeCore):
         self.message_status.setTextFormat(Qt.PlainText)
         self.message_status.setWordWrap(True)
         layout.addWidget(self.message_status)
+
+    def heightForWidth(self, width):
+        layout = self.layout()
+        return max(self.minimumSizeHint().height(), layout.minimumHeightForWidth(width))
 
     def set_fullscreen(self, enabled):
         self.fullscreen.setText("Exit full screen" if enabled else "Full screen")

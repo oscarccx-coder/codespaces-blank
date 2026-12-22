@@ -3,6 +3,8 @@ setlocal EnableExtensions DisableDelayedExpansion
 title Apollo - Safe Git Main Update
 set "NO_PAUSE=0"
 if /I "%~1"=="--no-pause" set "NO_PAUSE=1"
+if /I "%~2"=="--no-pause" set "NO_PAUSE=1"
+if /I "%~3"=="--no-pause" set "NO_PAUSE=1"
 if defined CI set "NO_PAUSE=1"
 set "PYTHON_EXE=%~dp0..\.venv\Scripts\python.exe"
 if exist "%PYTHON_EXE%" goto :RUN

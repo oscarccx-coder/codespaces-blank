@@ -164,7 +164,7 @@ class Module:
 
         Imported lazily so headless module validation does not require Qt widgets.
         """
-        from PySide6.QtCore import QTimer
+        from apollo_ui_probe import UiProbe, VisiblePoll
         from PySide6.QtWidgets import (
             QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
             QProgressBar, QFrame, QTextBrowser
@@ -237,9 +237,29 @@ class Module:
         layout.addWidget(card)
         layout.addStretch()
 
+        probe = UiProbe(page)
+
+        def sample():
+            status = self._status()
+            processes = []
+            process_error = None
+            if status.get("gpus"):
+                try:
+                    processes = self._processes()["processes"]
+                except Exception as exc:
+                    process_error = str(exc)
+            return status, processes, process_error
+
         def refresh():
+            probe.start(None, sample)
+
+        def display(_key, result, error):
+            if error:
+                name_label.setText("GPU Monitor unavailable")
+                process_box.setPlainText(error)
+                return
             try:
-                status = self._status()
+                status, processes, process_error = result
                 if not status["gpus"]:
                     name_label.setText("GPU: no NVIDIA GPU detected")
                     return
@@ -281,8 +301,9 @@ class Module:
                     power_label.setText("Power: —")
 
                 try:
-                    processes = self._processes()["processes"]
-                    if processes:
+                    if process_error:
+                        process_box.setPlainText(f"Process query unavailable: {process_error}")
+                    elif processes:
                         lines = []
                         for process in processes:
                             lines.append(
@@ -306,12 +327,10 @@ class Module:
 
         refresh_btn.clicked.connect(refresh)
 
-        timer = QTimer(page)
-        timer.setInterval(2000)
-        timer.timeout.connect(refresh)
-        timer.start()
-
-        refresh()
+        probe.result.connect(display)
+        # Auto refresh only while the panel is visible. No nvidia-smi calls
+        # on the GUI thread or when this panel is hidden.
+        VisiblePoll(page, 4000, refresh)
         return page
 
     def run(self, action, arguments):

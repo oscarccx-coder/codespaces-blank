@@ -5884,7 +5884,7 @@ class Module:
         from PySide6.QtWidgets import (
             QWidget,
             QVBoxLayout,
-            QHBoxLayout,
+            QHBoxLayout, QGridLayout,
             QLabel,
             QLineEdit,
             QPushButton,
@@ -5948,7 +5948,7 @@ class Module:
             "Topic — e.g. advanced AI coding"
         )
 
-        buttons = QHBoxLayout()
+        buttons = QGridLayout()
 
         local_btn = QPushButton(
             "Search Local Knowledge"
@@ -5969,15 +5969,10 @@ class Module:
             "Cache / Knowledge Stats"
         )
 
-        for button in (
-            local_btn,
-            pile_btn,
-            learn_btn,
-            cache_btn,
-            cache_more_btn,
-            status_btn,
-        ):
-            buttons.addWidget(button)
+        for index, button in enumerate((
+            local_btn, pile_btn, learn_btn, cache_btn, cache_more_btn, status_btn,
+        )):
+            buttons.addWidget(button, index // 2, index % 2)
 
         status = QLabel("Ready")
         status.setStyleSheet(

@@ -9,12 +9,19 @@ worker_source = (ROOT / "modules" / "voice_imprint_trainer" / "xtts_worker.py").
 ast.parse(main_source)
 ast.parse(worker_source)
 
-for needle in [
-    "dry, intelligent, mildly sarcastic personality",
-    "Never let sarcasm obscure the answer",
-    "When the situation is serious, drop the jokes and be direct",
-]:
-    assert needle in main_source, needle
+# Personality moved from an inline system prompt to a shared configurable
+# policy; assert both real Chat routes use it and that the safety wording persists.
+from apollo_personality import personality_instruction
+workspace_source = (ROOT / "apollo_chat_workspace.py").read_text(encoding="utf-8")
+assert "personality_instruction(" in main_source
+assert "personality_instruction(" in workspace_source
+for level in range(4):
+    prompt = personality_instruction(level)
+    assert "Drop humour entirely in medical" in prompt
+    assert "Do not distort results" in prompt
+    assert "Never mock personal vulnerabilities" in prompt
+assert "dryly sarcastic engineering" in personality_instruction(2)
+assert "Keep the response neutral" in personality_instruction(0)
 
 for needle in [
     "if legacy is not None:",

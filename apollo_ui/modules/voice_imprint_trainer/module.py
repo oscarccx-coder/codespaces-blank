@@ -139,6 +139,10 @@ class Module:
         self._xtts_worker_cancelled = threading.Event()
         self._xtts_worker_log_handle = None
         self._xtts_worker_last_error = ""
+        # Owner-only, in-memory remote voice session; never persisted or model-configurable.
+        self._remote_xtts = None
+        self._remote_xtts_profile = None
+        self._remote_xtts_session = None
         self._dll_directory_handles = []
         self._training_state = {
             "running": False,
@@ -2247,6 +2251,27 @@ class Module:
         profile = self._load_profile(profile_id)
         tuning = self._resolve_tuning(profile_id, tuning_override)
         settings = self._settings()
+        language = str(language or settings.get("language") or "en")
+        if filename:
+            safe = PROFILE_ID_RE.sub("_", Path(str(filename)).stem).strip("_") or "apollo_voice"
+            target = self.output / (safe + ".wav")
+        else:
+            target = self.output / ("apollo_voice_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f") + ".wav")
+
+
+        with self._lock:
+            remote = self._remote_xtts if self._remote_xtts_profile == profile_id else None
+            remote_session = self._remote_xtts_session
+        if remote is not None:
+            result = remote.synthesize(text, target, language, tuning)
+            if remote.cancelled:
+                raise RuntimeError("Remote speech was cancelled.")
+            voice_fx = self._postprocess_voice_wav(target, SAMPLE_RATE, tuning, settings)
+            return {**result, "profile_id": profile_id, "voice_fx": voice_fx,
+                    "profile_name": profile.get("name", profile_id),
+                    "remote_session": remote_session, "language": language,
+                    "characters": len(text), "voice_reference": "server-side approved reference"}
+
         if settings.get("backend") != "xtts_local":
             raise RuntimeError("Neural voice backend is disabled. Configure xtts_local first.")
         model_dir = Path(settings.get("model_dir", "")).expanduser().resolve()
@@ -2255,13 +2280,6 @@ class Module:
                 raise RuntimeError(f"XTTS model is missing {required} in {model_dir}")
 
         reference = self._reference_wav(profile_id)
-        language = str(language or settings.get("language") or "en")
-        if filename:
-            safe = PROFILE_ID_RE.sub("_", Path(str(filename)).stem).strip("_") or "apollo_voice"
-            target = self.output / (safe + ".wav")
-        else:
-            target = self.output / ("apollo_voice_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f") + ".wav")
-
         if bool(settings.get("process_isolation", True)):
             result = self._synthesize_isolated(
                 text, profile_id, target, language, tuning, settings, reference
@@ -2638,13 +2656,23 @@ class Module:
                 x.get("language"),
                 x.get("tuning"),
             )
-            proc = self._play_wav(result["file"])
+            with self._lock:
+                if result.get("backend") == "xtts_private_server":
+                    if (self._remote_xtts is None or self._remote_xtts_session != result.get("remote_session")
+                            or self._remote_xtts.cancelled):
+                        raise RuntimeError("Remote speech was cancelled.")
+                proc = self._play_wav(result["file"])
             return {**result, "started": True, "pid": proc.pid}
 
         if action == "stop_speaking":
-            playback = self._stop_playback()
+            with self._lock:
+                remote = self._remote_xtts
+                if remote is not None:
+                    remote.cancel()
+                playback = self._stop_playback()
             worker = self._stop_xtts_worker(False)
-            return {"stopped": bool(playback or worker), "playback": playback, "generation_cancelled": worker}
+            return {"stopped": bool(playback or worker or remote), "playback": playback,
+                    "generation_cancelled": bool(worker or remote)}
 
         if action == "export_training_dataset":
             profile = self._load_profile(x["profile_id"])
@@ -2865,6 +2893,22 @@ class Module:
         backend_form.addRow(unload_worker_button)
         advanced_tab_layout.addWidget(backend_box)
 
+        remote_box = QGroupBox("Private server XTTS (optional)")
+        remote_form = QVBoxLayout(remote_box)
+        remote_note = QLabel(
+            "After configuring the private server and verified SSH tunnel, enable remote synthesis "
+            "for the selected profile for this session. Only spoken text and supported synthesis "
+            "tuning are sent. The server uses its own explicitly provisioned matching reference; "
+            "no local voice recordings are uploaded. Local speech remains the default."
+        )
+        remote_note.setWordWrap(True); remote_form.addWidget(remote_note)
+        remote_status = QLabel("Remote voice: " + ("enabled for selected session" if self._remote_xtts else "off"))
+        remote_status.setWordWrap(True); remote_form.addWidget(remote_status)
+        remote_enable = QPushButton("Enable remote XTTS for selected profile…")
+        remote_disable = QPushButton("Disable remote XTTS / return to local")
+        remote_form.addWidget(remote_enable); remote_form.addWidget(remote_disable)
+        advanced_tab_layout.addWidget(remote_box)
+
         tuning_box = QGroupBox("4. Shape + Save This Voice")
         tuning_form = QFormLayout(tuning_box)
 
@@ -3003,6 +3047,47 @@ class Module:
         def selected_id():
             item = profiles_list.currentItem()
             return item.data(Qt.UserRole) if item and item.isSelected() else None
+
+        def disable_remote():
+            with self._lock:
+                if self._remote_xtts is not None:
+                    self._remote_xtts.cancel()
+                self._remote_xtts = None
+                self._remote_xtts_profile = None
+                self._remote_xtts_session = None
+                self._stop_playback()
+            remote_status.setText("Remote voice: off; local XTTS selected")
+
+        def enable_remote():
+            profile_id = selected_id()
+            if not profile_id:
+                QMessageBox.information(page, "Remote XTTS", "Select the profile whose approved voice is on the server.")
+                return
+            confirm = QMessageBox.question(page, "Owner approval — private voice server",
+                "Confirm you control and trust the SSH-connected server, have approved its costs, "
+                "and have permission to use the reference voice stored there. While enabled, "
+                "all text spoken by this profile (including automatic replies) is sent to that server. "
+                "Disable remote voice before speaking confidential information. Continue for this session?")
+            if confirm != QMessageBox.Yes:
+                return
+            token, ok = QInputDialog.getText(page, "Private XTTS token", "Server token (kept only in memory):", QLineEdit.Password)
+            if not ok:
+                return
+            from apollo_remote_xtts import RemoteXTTSClient
+            try:
+                client = RemoteXTTSClient(token.strip())
+            except ValueError as exc:
+                QMessageBox.warning(page, "Invalid token", str(exc))
+                return
+            disable_remote()
+            with self._lock:
+                self._remote_xtts = client
+                self._remote_xtts_profile = profile_id
+                self._remote_xtts_session = os.urandom(16).hex()
+            remote_status.setText("Remote voice: enabled for this profile and session; not yet connection-tested")
+
+        remote_enable.clicked.connect(enable_remote)
+        remote_disable.clicked.connect(disable_remote)
 
         def show(value):
             output.setPlainText(json.dumps(value, indent=2, default=str))
@@ -3778,6 +3863,12 @@ class Module:
         return page
 
     def close(self):
+        with self._lock:
+            if self._remote_xtts is not None:
+                self._remote_xtts.cancel()
+            self._remote_xtts = None
+            self._remote_xtts_profile = None
+            self._remote_xtts_session = None
         self._stop_playback()
         self._stop_xtts_worker(True)
         self._xtts_model = None

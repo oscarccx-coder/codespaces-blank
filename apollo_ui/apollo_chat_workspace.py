@@ -11,7 +11,7 @@ from PySide6.QtGui import QTextDocument, QTextCursor, QDesktopServices, QKeySequ
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QLineEdit, QPlainTextEdit, QTextBrowser, QComboBox, QCheckBox, QListWidget,
     QListWidgetItem, QSplitter, QTabWidget, QMenu, QFileDialog, QInputDialog,
-    QMessageBox, QApplication, QDialog, QGraphicsOpacityEffect)
+    QMessageBox, QApplication, QDialog, QGraphicsOpacityEffect, QSizePolicy)
 from apollo_home_core import ApolloChatCore
 
 from apollo_chat_store import ChatStore
@@ -105,8 +105,13 @@ class ScopedChatManager:
 
 
 class ChatWorkspace(QWidget):
+    models_changed = Signal()
+
     def __init__(self, owner, base_dir):
         super().__init__()
+        # Chat should occupy the viewport rather than request the transcript's
+        # preferred height; its own growing transcript already scrolls.
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         from apollo_idle_learning import install_tracker
         install_tracker()
         self.owner, self.base_dir = owner, Path(base_dir)
@@ -178,23 +183,22 @@ class ChatWorkspace(QWidget):
         self.guidance_button.hide(); outer.addWidget(self.guidance_button)
         splitter = QSplitter(Qt.Horizontal); self.splitter = splitter
         navigation = QWidget(); nav = QVBoxLayout(navigation); nav.setContentsMargins(0, 0, 8, 0)
-        self.navigation = navigation; navigation.setMinimumWidth(170); navigation.setMaximumWidth(260)
-        row = QHBoxLayout()
-        self.new_button = self._button("+ New chat", lambda: self.new_chat(), row)
-        self.temporary_button = self._button("Temporary", lambda: self.new_chat(temporary=True), row)
-        nav.addLayout(row)
+        self.navigation = navigation
+        # Let the splitter respect the layout minimum computed with the current
+        # platform font and DPI. Stacked actions avoid competing for a narrow rail.
+        self.new_button = self._button("+ New chat", lambda: self.new_chat(), nav)
+        self.temporary_button = self._button("Temporary", lambda: self.new_chat(temporary=True), nav)
         self.search = QLineEdit(); self.search.setPlaceholderText("Search chats and messages")
         self.search.textChanged.connect(self.refresh_chats); nav.addWidget(self.search)
-        row = QHBoxLayout()
         self.project_filter = QComboBox(); self.project_filter.addItem("All projects", "")
         self.project_filter.currentIndexChanged.connect(self.refresh_chats)
-        row.addWidget(self.project_filter, 1); self._button("+ Project", self.new_project, row)
-        nav.addLayout(row)
-        self.show_archived = QCheckBox("Archived chats"); self.show_archived.toggled.connect(self.refresh_chats)
+        nav.addWidget(self.project_filter); self._button("+ Project", self.new_project, nav)
+        self.show_archived = QCheckBox("Archived"); self.show_archived.toggled.connect(self.refresh_chats)
         nav.addWidget(self.show_archived)
         self.chats = QListWidget(); self.chats.setObjectName("apollo_chat_list")
         self.chats.itemClicked.connect(self._chat_selected); nav.addWidget(self.chats, 1)
-        self._button("Project instructions & sources", self.project_settings, nav)
+        settings_button = self._button("Project settings", self.project_settings, nav)
+        settings_button.setToolTip("Project instructions and sources")
         splitter.addWidget(navigation)
         centre = QWidget(); main = QVBoxLayout(centre); main.setContentsMargins(4, 0, 4, 0)
         top = QHBoxLayout()
@@ -490,6 +494,7 @@ class ChatWorkspace(QWidget):
         selected = self.models.currentText()
         self.models.blockSignals(True); self.models.clear(); self.models.addItems(models)
         self.models.setCurrentText(selected); self.models.blockSignals(False)
+        self.models_changed.emit()
         self.status.setText(f"{len(models)} installed model(s). No downloads started.")
 
     def attach_files(self, checked=False, project_id=None):
@@ -600,6 +605,15 @@ class ChatWorkspace(QWidget):
     def toggle_navigation(self):
         self._nav_choice = not self.navigation.isVisible()
         self.navigation.setVisible(self._nav_choice)
+
+    def heightForWidth(self, width):
+        # The transcript/composer are individually scrollable. Use the minimum
+        # readable layout height here, not each editor's preferred height, so
+        # the Send row stays on screen at ordinary laptop resolutions.
+        layout = self.layout()
+        if layout is None:
+            return super().heightForWidth(width)
+        return max(self.minimumSizeHint().height(), layout.minimumHeightForWidth(width))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

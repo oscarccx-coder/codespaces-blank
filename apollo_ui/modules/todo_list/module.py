@@ -209,7 +209,8 @@ class Module:
                 items=self.achieve_list(20)["items"]
                 QMessageBox.information(page,"To-Do Achievement Plan","\n".join(f"{x['id']}. {x['title']}" for x in items) or "The To-Do List is complete.")
             achievebtn.clicked.connect(show_plan)
-        timer=QTimer(page);timer.setInterval(1200);timer.timeout.connect(refresh);timer.start();refresh(True)
+        from apollo_ui_probe import VisiblePoll
+        VisiblePoll(page, 2000, refresh);refresh(True)
         return page
 
     def build_ui(self,parent=None,ui_context=None): return self._build_widget(parent,ui_context,False)
