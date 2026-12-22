@@ -1,3 +1,11 @@
+## 2026-12-22 — Apollo Desktop workspace
+
+- New native Desktop with searchable application icons, list view, categories and pinned shortcuts. Core pages and installed UI-capable modules share the same launcher; unavailable modules lead to Modules management.
+- A bottom taskbar switches between open views, returns to Desktop, and reveals the existing customisable shortcuts drawer. Speak retains its standalone experience and existing sidebar; Chat uses the taskbar rather than the redundant top ask field.
+- Module applications open in the main full-width workspace regardless of their placement. Views are built lazily and cached for the session; closing a taskbar tab leaves the module, its permissions and background work untouched. Module reload rebuilds affected views. Existing Settings > Apps links and saved app state migrate to Desktop.
+- Icon names wrap, list rows retain readable sizes, and the new launcher supports compact and standard resolutions. Existing appearance preferences, Hub dashboard, module management, update centre and Gateway credentials remain intact.
+- Focused native Qt regression tests cover filtering, pinning, unavailable apps, tab switching, view reuse, and state migration. Actual Windows/full-module audit remains a separate CI check.
+
 ## 2026-12-22 — Secure Gateway API key settings
 
 - Settings > API Keys saves, replaces or removes an endpoint-specific API key directly in Windows Credential Manager without requiring keyring or pywin32. The provider selection is saved separately; no secret is written to configuration, logs or Git.

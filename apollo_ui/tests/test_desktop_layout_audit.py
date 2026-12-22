@@ -222,6 +222,28 @@ class DesktopLayoutTests(unittest.TestCase):
                                                  f"{key} composer should fit at normal laptop resolution")
                         self.assertEqual((win.width(), win.height()), (width, height))
 
+                    # Exercise the production launch route, not just individual widgets.
+                    available = win.module_manager.ui_modules()
+                    self.assertTrue(available)
+                    module_id = available[0]["id"]
+                    app_key = "module::" + module_id
+                    win.switch_page("Apps")
+                    self.assertIs(win.stack.currentWidget(), win.desktop_page)
+                    self.assertFalse(win.sidebar_frame.isVisible())
+                    win.open_module_app(module_id, exact=True)
+                    opened = win.pages[app_key]
+                    self.assertIs(win.stack.currentWidget(), opened)
+                    self.assertIn(app_key, win.desktop_taskbar.keys())
+                    win.switch_page("Apps")
+                    win.open_module_app(module_id, exact=True)
+                    self.assertIs(win.stack.currentWidget(), opened)
+                    win._close_desktop_view(app_key)
+                    self.assertEqual(win._current_page_key(), "Apps")
+                    self.assertNotIn(app_key, win.desktop_taskbar.keys())
+                    self.assertIs(win.dynamic_module_pages[module_id], opened)
+                    win.rebuild_module_ui()
+                    self.assertNotIn(app_key, win.pages)
+
                     # Build every installed UI-capable module in the actual host,
                     # exercising nested tabs as well as the default surface.
                     win.resize(900, 600)
