@@ -46,7 +46,7 @@ from apollo_speak_models import SpeakModelControls
 from apollo_theme import Theme
 from apollo_theme_ui import AppearancePage, ThemeController
 from apollo_ui_layout import scroll_page, wrap_long_labels
-from apollo_desktop import DesktopPage, DesktopTaskbar, DESKTOP_STYLE
+from apollo_desktop import DesktopPage, DesktopTaskbar, DESKTOP_STYLE, normalize_taskbar_edge
 from apollo_ui_probe import UiProbe
 from apollo_chat_voice import ChatWakeController
 
@@ -705,6 +705,8 @@ class ApolloWindow(QMainWindow):
         self.setWindowTitle("Apollo")
         self._startup_centre_pending = True
         self._speak_was_maximized = False
+        self._desktop_taskbar_edge = normalize_taskbar_edge(self.ui_state.get("desktop_taskbar_edge"))
+        self._desktop_fullscreen_preferred = self.ui_state.get("desktop_fullscreen", True) is not False
         self.setMinimumSize(900, 600)
         saved_window = self.ui_state.get("window", {})
         if not isinstance(saved_window, dict):
@@ -842,6 +844,7 @@ class ApolloWindow(QMainWindow):
             self.setGeometry(x, y, width, height)
         finally:
             self._startup_centre_pending = False
+            self._apply_desktop_fullscreen(self._current_page_key())
             self._queue_ui_state_save()
 
     def _save_ui_state(self):
@@ -852,6 +855,8 @@ class ApolloWindow(QMainWindow):
         selected_pending = self._selected_pending_id() if hasattr(self, "pending_modules_list") else None
         state = {
             "version": 2,
+            "desktop_taskbar_edge": self._desktop_taskbar_edge,
+            "desktop_fullscreen": self._desktop_fullscreen_preferred,
             "current_page": self._current_page_key(),
             "settings_tab": (
                 self.settings_tabs.currentIndex()
@@ -1085,6 +1090,12 @@ class ApolloWindow(QMainWindow):
 
         root.addWidget(self._build_sidebar())
 
+        dock_host = QWidget()
+        self.desktop_dock_layout = QGridLayout(dock_host)
+        self.desktop_dock_layout.setContentsMargins(0, 0, 0, 0)
+        self.desktop_dock_layout.setSpacing(0)
+        self.desktop_dock_layout.setRowStretch(1, 1)
+        self.desktop_dock_layout.setColumnStretch(1, 1)
         right = QWidget()
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(18, 14, 18, 14)
@@ -1126,12 +1137,50 @@ class ApolloWindow(QMainWindow):
             self.stack.addWidget(self.pages[name])
 
         right_layout.addWidget(self.stack, 1)
-        self.desktop_taskbar = DesktopTaskbar()
+        self.desktop_taskbar = DesktopTaskbar(edge=self._desktop_taskbar_edge)
         self.desktop_taskbar.activated.connect(self._activate_desktop_key)
         self.desktop_taskbar.close_requested.connect(self._close_desktop_view)
         self.desktop_taskbar.favourites_requested.connect(self._toggle_desktop_shortcuts)
-        right_layout.addWidget(self.desktop_taskbar)
-        root.addWidget(right, 1)
+        self.desktop_taskbar.edge_requested.connect(self._set_desktop_taskbar_edge)
+        self.desktop_taskbar.fullscreen_requested.connect(self._toggle_desktop_fullscreen)
+        self.desktop_taskbar.quit_requested.connect(self.close)
+        self.desktop_dock_layout.addWidget(right, 1, 1)
+        self._set_desktop_taskbar_edge(self._desktop_taskbar_edge, save=False)
+        root.addWidget(dock_host, 1)
+        self.desktop_fullscreen_shortcut = QShortcut(QKeySequence("F11"), self)
+        self.desktop_fullscreen_shortcut.activated.connect(self._toggle_desktop_fullscreen)
+        self.desktop_fullscreen_shortcut.setEnabled(False)
+
+    def _set_desktop_taskbar_edge(self, edge, *, save=True):
+        edge = normalize_taskbar_edge(edge)
+        self._desktop_taskbar_edge = edge
+        positions = {"left": (1, 0), "right": (1, 2), "top": (0, 1), "bottom": (2, 1)}
+        self.desktop_dock_layout.removeWidget(self.desktop_taskbar)
+        self.desktop_taskbar.set_edge(edge)
+        row, col = positions[edge]
+        self.desktop_dock_layout.addWidget(self.desktop_taskbar, row, col)
+        if save:
+            self._queue_ui_state_save()
+
+    def _toggle_desktop_fullscreen(self):
+        if self._current_page_key() == "Speak":
+            return
+        self._desktop_fullscreen_preferred = not self.isFullScreen()
+        self._set_speak_fullscreen(self._desktop_fullscreen_preferred)
+        self._queue_ui_state_save()
+
+    def _apply_desktop_fullscreen(self, name, previous=None):
+        # Enter the desktop workspace only after the initial window geometry has
+        # been centred. All backend applications share the same fullscreen shell.
+        if name == "Speak":
+            if previous and previous != "Speak" and self.isFullScreen():
+                self._set_speak_fullscreen(False)
+            return
+        if self._startup_centre_pending:
+            return
+        if (self._desktop_fullscreen_preferred and not self.isFullScreen()
+                and (previous is None or previous == "Speak" or name == "Apps")):
+            self._set_speak_fullscreen(True)
 
     def _activate_desktop_key(self, key):
         if key.startswith("module::"):
@@ -1164,7 +1213,8 @@ class ApolloWindow(QMainWindow):
         self.desktop_taskbar.setVisible(name != "Speak")
         # Chat already has a composer; the taskbar replaces its redundant top
         # ask field so the conversation keeps its previous vertical space.
-        self.topbar.setVisible(name != "Chat" and not (name == "Speak" and self.isFullScreen()))
+        self.topbar.setVisible(name != "Chat" and not (name in ("Speak", "Apps") and self.isFullScreen()))
+        self.desktop_taskbar.set_fullscreen(self.isFullScreen())
         title = self.sidebar_state.display_label(name, self.sidebar_default_labels.get(name, name))
         self.desktop_taskbar.select(name, title)
 
@@ -1486,10 +1536,12 @@ class ApolloWindow(QMainWindow):
         self.current_app_open = name.startswith("module::")
         self.current_app_module_id = name.split("::", 1)[1] if self.current_app_open else None
         self._sync_desktop_chrome(name)
+        self._apply_desktop_fullscreen(name, previous)
         if name == "System" and hasattr(self, "system_jobs_timer"):
             self.refresh_gpu_status()
             self.refresh_job_history()
         self.speak_fullscreen_shortcut.setEnabled(name == "Speak")
+        self.desktop_fullscreen_shortcut.setEnabled(name != "Speak")
         for n, b in self.nav_buttons.items():
             b.setChecked(n == name)
         self._queue_ui_state_save()
@@ -1783,6 +1835,9 @@ class ApolloWindow(QMainWindow):
 
     def _exit_speak_fullscreen(self):
         if self.isFullScreen():
+            if self._current_page_key() != "Speak":
+                self._desktop_fullscreen_preferred = False
+                self._queue_ui_state_save()
             self._set_speak_fullscreen(False)
 
     def _set_speak_fullscreen(self, enabled):
@@ -1800,9 +1855,10 @@ class ApolloWindow(QMainWindow):
     def _sync_speak_fullscreen_chrome(self):
         enabled = self.isFullScreen()
         self.topbar.setVisible(not enabled)
-        self.home_core.set_fullscreen(enabled)
+        name = self._current_page_key()
+        self.home_core.set_fullscreen(enabled and name == "Speak")
         self.speak_exit_shortcut.setEnabled(enabled)
-        self._sync_desktop_chrome(self._current_page_key())
+        self._sync_desktop_chrome(name)
 
     def changeEvent(self, event):
         super().changeEvent(event)
