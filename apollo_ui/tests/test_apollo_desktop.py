@@ -244,9 +244,17 @@ class DesktopTests(unittest.TestCase):
                 self.app.processEvents()
                 self.assertFalse(host.grab().isNull())
                 self.assertGreater(desktop.apps.viewport().height(), 50)
+                desktop.category.setCurrentText("All")
+                desktop.search.setText("project studio")
+                desktop.apps.setCurrentRow(0)
+                self.app.processEvents()
                 for control in (desktop.search, desktop.category, desktop.open_button,
-                                desktop.pin_button, desktop.manage_button):
+                                desktop.desktop_pin_button, desktop.pin_button, desktop.manage_button):
                     self.assertGreaterEqual(control.width()+4, control.minimumSizeHint().width())
+                    self.assertGreaterEqual(control.height()+4, control.minimumSizeHint().height())
+                self.assertGreaterEqual(desktop.open_button.height(), 38)
+                desktop.search.clear()
+                desktop.category.setCurrentText("Desktop")
 
     def test_module_is_lazy_cached_and_uses_main_stack(self):
         stack = QStackedWidget()

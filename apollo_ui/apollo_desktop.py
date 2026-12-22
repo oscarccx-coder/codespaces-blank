@@ -167,6 +167,7 @@ class DesktopPage(QWidget):
         status_row = QHBoxLayout()
         status_row.addWidget(self.count, 1)
         self.reset_button = QPushButton("Reset layout")
+        self.reset_button.setMinimumHeight(38)
         self.reset_button.clicked.connect(self._reset_layout)
         status_row.addWidget(self.reset_button)
         layout.addLayout(status_row)
@@ -199,6 +200,7 @@ class DesktopPage(QWidget):
         self.board_scroll.viewport().setAutoFillBackground(False)
         self.views = QStackedWidget()
         self.views.setObjectName("desktopViews")
+        self.views.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.views.addWidget(self.apps)
         self.views.addWidget(self.board_scroll)
 
@@ -218,6 +220,8 @@ class DesktopPage(QWidget):
         self.wallpaper.setGraphicsEffect(self.wallpaper_fade)
         surface = QFrame()
         surface.setObjectName("desktopSurface")
+        surface.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        surface.setMinimumHeight(100)
         layers = QStackedLayout(surface)
         layers.setContentsMargins(2, 2, 2, 2)
         layers.setStackingMode(QStackedLayout.StackAll)
@@ -247,6 +251,8 @@ class DesktopPage(QWidget):
         self.manage_button = QPushButton("Modules")
         self.refresh_button = QPushButton("Refresh")
         for button in (self.open_button, self.desktop_pin_button, self.pin_button, self.manage_button, self.refresh_button):
+            button.setMinimumHeight(38)
+            button.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
             buttons.addWidget(button)
         buttons.addStretch()
         details.addLayout(buttons)
