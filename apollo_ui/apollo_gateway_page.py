@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineE
     QPushButton, QComboBox, QCheckBox, QPlainTextEdit, QSpinBox, QMessageBox, QScrollArea)
 
 from apollo_intelligence_gateway import (CATEGORIES, GatewayError, IntelligenceGateway,
-    Ledger, Mode, OpenAITransport, PublicJob, Route, load_key, save_key, validate_url, provider_for)
+    Ledger, Mode, OpenAITransport, PublicJob, Route, load_key, save_key, remove_key, validate_url, provider_for)
 from ollama_client import OllamaClient
 
 
@@ -50,6 +50,7 @@ PROVIDER_LINKS = {
 
 class GatewayPage(QWidget):
     models_changed = Signal()
+    credentials_changed = Signal()
 
     def __init__(self, base_dir, config_reader):
         super().__init__()
@@ -84,7 +85,9 @@ class GatewayPage(QWidget):
         self.url = QLineEdit("http://localhost:3001/v1")
         self.key = QLineEdit()
         self.key.setEchoMode(QLineEdit.Password)
-        self.key.setPlaceholderText("Provider API key; never saved in settings")
+        self.key.setPlaceholderText("Paste API key (saved in Windows Credential Manager)")
+        self.key_status = QLabel()
+        self.key_status.setWordWrap(True)
         self.model = QComboBox()
         self.model.setEditable(False)
         self.model.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -113,15 +116,16 @@ class GatewayPage(QWidget):
                               ("Reviewed remaining request allowance",self.quota),("Local attempts per 24h",self.cap)]:
             layout.addWidget(QLabel(title))
             layout.addWidget(widget)
+            if widget is self.key:
+                layout.addWidget(self.key_status)
         for w in (self.no_billing, self.fallback, self.complex):
             layout.addWidget(w)
         self.status = QLabel("Not connected. Local Only is the default.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.buttons = []
-        for title, fn in [("Save non-secret preferences",self.save_preferences),
-                          ("Store key in Windows Credential Manager",self.store_key),
-                          ("Test connection / discover models",self.discover),
+        for title, fn in [("Save settings & API key",self.save_settings),
+                          ("Test connection / save key & discover models",self.discover),
                           ("Read reported monthly usage",self.usage),
                           ("Show local request statistics",self.stats)]:
             b = QPushButton(title)
@@ -147,6 +151,9 @@ class GatewayPage(QWidget):
         self._sync_provider_preset()
         self.provider.currentIndexChanged.connect(self._select_preset)
         self.url.textChanged.connect(self.invalidate)
+        self.url.editingFinished.connect(self.refresh_key_status)
+        self.credentials_changed.connect(self.refresh_key_status)
+        self.refresh_key_status()
         self.model.currentTextChanged.connect(lambda _: self.no_billing.setChecked(False))
         self.category.currentTextChanged.connect(lambda _: self.no_billing.setChecked(False))
 
@@ -154,6 +161,7 @@ class GatewayPage(QWidget):
         endpoint = self.provider.currentData()
         if endpoint:
             self.url.setText(endpoint)
+            self.refresh_key_status()
         else:
             self.provider_links.setText("Enter a trusted OpenAI-compatible /v1 endpoint.")
 
@@ -167,6 +175,7 @@ class GatewayPage(QWidget):
 
     def invalidate(self):
         self.key.clear()
+        self.key_status.setText("Endpoint changed. Check or save its API key.")
         self._sync_provider_preset()
         self.available.clear()
         self.discovery_url = None
@@ -194,18 +203,31 @@ class GatewayPage(QWidget):
             tmp.write_text(json.dumps({"version":1,"url":self.url.text(),"fallback":self.fallback.isChecked()}, indent=2),
                            encoding="utf-8")
             os.replace(tmp,self.settings)
-            self.status.setText("Preferences saved. Credentials and grants are not in this file.")
+            self.status.setText("Preferences saved. Your API key stays in Windows Credential Manager.")
+            return True
         except Exception:
             self.status.setText("Preferences could not be saved.")
+            return False
+
+    def refresh_key_status(self):
+        self.key_status.setText(credential_status(self.url.text()))
 
     def store_key(self):
         try:
             save_key(self.url.text(), self.key.text())
-            self.status.setText("Key stored in Windows Credential Manager.")
+            self.invalidate()
+            self.credentials_changed.emit()
+            self.status.setText("API key saved and verified in Windows Credential Manager.")
+            return True
         except GatewayError as exc:
             self.status.setText(str(exc))
-        finally:
-            self.key.clear()
+            return False
+
+    def save_settings(self):
+        # A blank field is not a removal request. Keep the existing saved key.
+        if self.key.text().strip() and not self.store_key():
+            return False
+        return self.save_preferences()
 
     def _launch(self, operation, call, finish):
         if self.thread is not None:
@@ -217,7 +239,7 @@ class GatewayPage(QWidget):
         self.thread.started.connect(self.worker.run)
         self.finish_callback = finish
         self.worker.done.connect(self._deliver)
-        self.worker.failed.connect(self.status.setText)
+        self.worker.failed.connect(self._report_failure)
         self.worker.done.connect(self.thread.quit)
         self.worker.failed.connect(self.thread.quit)
         self.thread.finished.connect(self.worker.deleteLater)
@@ -227,6 +249,14 @@ class GatewayPage(QWidget):
         self.stop.setEnabled(True)
         self.status.setText("Request running...")
         self.thread.start()
+
+    @Slot(str)
+    def _report_failure(self, message):
+        if message == "HTTP 401":
+            message = "Provider rejected the API key (401). Replace it in Settings > API Keys."
+        elif message == "HTTP 429":
+            message = "Provider rate limit reached (429). Check the free plan limits; do not enable billing."
+        self.status.setText(message)
 
     @Slot(object)
     def _deliver(self, result):
@@ -245,10 +275,17 @@ class GatewayPage(QWidget):
         if os.environ.get("APOLLO_SAFE_MODE") == "1" or self.mode.currentText() == Mode.LOCAL.value:
             raise GatewayError("Select an external mode outside safe mode before contacting a gateway.")
         url = self.url.text()
-        return OpenAITransport(url, load_key(url))
+        key = load_key(url)
+        if not key:
+            raise GatewayError("No saved API key. Enter it and click Save settings & API key.")
+        return OpenAITransport(url, key)
 
     def discover(self):
         try:
+            if os.environ.get("APOLLO_SAFE_MODE") == "1" or self.mode.currentText() == Mode.LOCAL.value:
+                raise GatewayError("Select an external mode outside safe mode before contacting a gateway.")
+            if not self.save_settings():
+                return
             transport = self._remote()
             url = self.url.text()
             def finish(items):
@@ -332,3 +369,125 @@ class GatewayPage(QWidget):
         if self.operation is not None:
             self.operation.cancel()
             self.status.setText("Cancellation requested. Upstream work may not stop immediately.")
+
+
+def credential_status(endpoint):
+    try:
+        return ("API key saved for this endpoint (Windows Credential Manager)." if load_key(endpoint)
+                else "No API key saved for this endpoint.")
+    except GatewayError as exc:
+        return str(exc)
+
+
+class GatewayKeySettings(QWidget):
+    """Manage provider credentials without sending a network request."""
+    def __init__(self, gateway, open_gateway):
+        super().__init__()
+        self.gateway = gateway
+        layout = QVBoxLayout(self)
+        heading = QLabel("AI Gateway API keys")
+        layout.addWidget(heading)
+        note = QLabel("Keys are stored in the current Windows user's Credential Manager, never in "
+                      "Apollo's settings files, backups or Git. Saving changes does not send a cloud request.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.provider = QComboBox()
+        for title, url in PROVIDER_PRESETS:
+            self.provider.addItem(title, url)
+        self.links = QLabel()
+        self.links.setOpenExternalLinks(True)
+        self.links.setWordWrap(True)
+        self.endpoint = QLineEdit()
+        self.key = QLineEdit()
+        self.key.setEchoMode(QLineEdit.Password)
+        self.key.setPlaceholderText("Paste new API key; leave blank to keep saved key")
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        for title, widget in (("Provider", self.provider), ("API endpoint", self.endpoint), ("API key", self.key)):
+            layout.addWidget(QLabel(title))
+            layout.addWidget(widget)
+            if widget is self.provider:
+                layout.addWidget(self.links)
+        layout.addWidget(self.status)
+        save = QPushButton("Save API key & settings")
+        save.clicked.connect(self.save)
+        layout.addWidget(save)
+        remove = QPushButton("Remove saved API key")
+        remove.clicked.connect(self.remove)
+        layout.addWidget(remove)
+        open_button = QPushButton("Open Gateway to test connection")
+        open_button.clicked.connect(open_gateway)
+        layout.addWidget(open_button)
+        layout.addStretch()
+        self.provider.currentIndexChanged.connect(self._choose)
+        self.endpoint.textChanged.connect(self._changed)
+        self.endpoint.editingFinished.connect(self.refresh)
+        self.gateway.url.textChanged.connect(self._follow_gateway)
+        self.gateway.credentials_changed.connect(self.refresh)
+        self._follow_gateway(self.gateway.url.text())
+        self.refresh()
+
+    def _choose(self, _index):
+        url = self.provider.currentData()
+        if url:
+            self.endpoint.setText(url)
+            self.refresh()
+        else:
+            self.links.setText("Enter a trusted OpenAI-compatible /v1 endpoint.")
+
+    def _changed(self, endpoint):
+        self.key.clear()
+        index = self.provider.findData(endpoint.rstrip("/"))
+        previous = self.provider.blockSignals(True)
+        self.provider.setCurrentIndex(index if index >= 0 else self.provider.count() - 1)
+        self.provider.blockSignals(previous)
+        self.links.setText(PROVIDER_LINKS.get(endpoint.rstrip("/"), "Enter a trusted /v1 endpoint."))
+        self.status.setText("Endpoint changed. Check or save its API key.")
+
+    def _follow_gateway(self, endpoint):
+        self.endpoint.setText(endpoint)
+
+    def refresh(self):
+        self.status.setText(credential_status(self.endpoint.text()))
+
+    def save(self):
+        if self.gateway.thread is not None:
+            self.status.setText("Wait for the current Gateway request to finish before changing credentials.")
+            return
+        endpoint = self.endpoint.text().strip()
+        try:
+            validate_url(endpoint)
+            changed_key = bool(self.key.text().strip())
+            if changed_key:
+                save_key(endpoint, self.key.text())
+                self.key.clear()
+            elif not load_key(endpoint):
+                raise GatewayError("Enter an API key for this endpoint.")
+            self.gateway.url.setText(endpoint)
+            if changed_key:
+                self.gateway.invalidate()
+            self.gateway.key.clear()
+            if not self.gateway.save_preferences():
+                raise GatewayError("Key saved, but preferences could not be written.")
+            self.gateway.credentials_changed.emit()
+            self.status.setText("API key and provider settings saved. Open Gateway to test the connection.")
+        except GatewayError as exc:
+            self.status.setText(str(exc))
+
+    def remove(self):
+        if self.gateway.thread is not None:
+            self.status.setText("Wait for the current Gateway request to finish before changing credentials.")
+            return
+        endpoint = self.endpoint.text().strip()
+        if QMessageBox.question(self, "Remove API key", "Remove the saved key for this endpoint from Windows?",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        try:
+            remove_key(endpoint)
+            self.key.clear()
+            if self.gateway.url.text().rstrip("/") == endpoint.rstrip("/"):
+                self.gateway.invalidate()
+            self.gateway.credentials_changed.emit()
+            self.status.setText("Saved API key removed.")
+        except GatewayError as exc:
+            self.status.setText(str(exc))

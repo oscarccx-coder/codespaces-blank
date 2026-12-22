@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from apollo_sidebar import SidebarLayoutStore
 from apollo_core_activity import CoreActivity
@@ -206,6 +206,65 @@ class SpeakWidgetTests(unittest.TestCase):
             self.assertEqual(gateway.url.text(), "https://api.groq.com/openai/v1")
             self.assertIn("https://console.groq.com/keys", gateway.provider_links.text())
             self.assertIsNone(gateway.thread)
+            gateway.close()
+
+
+    def test_gateway_settings_save_api_key_and_restore_without_plaintext(self):
+        from PySide6.QtWidgets import QApplication
+        from apollo_gateway_page import GatewayPage, GatewayKeySettings
+        app = QApplication.instance() or QApplication([])
+        records = {}
+        vault = Mock()
+        vault.set_password.side_effect = lambda s, a, key: records.__setitem__((s, a), key)
+        vault.get_password.side_effect = lambda s, a: records.get((s, a))
+        with TemporaryDirectory() as root, patch("apollo_intelligence_gateway.windows_credentials", return_value=vault):
+            gateway = GatewayPage(root, lambda: {})
+            settings = GatewayKeySettings(gateway, Mock())
+            settings.provider.setCurrentIndex(2)
+            settings.key.setText("groq-test-only")
+            settings.save()
+            self.assertEqual(gateway.url.text(), "https://api.groq.com/openai/v1")
+            self.assertEqual(settings.key.text(), "")
+            self.assertIn("saved", settings.status.text())
+            self.assertIn("saved", gateway.key_status.text())
+            self.assertNotIn("groq-test-only", gateway.settings.read_text())
+            settings.close()
+            gateway.close()
+            restarted = GatewayPage(root, lambda: {})
+            self.assertEqual(restarted.url.text(), "https://api.groq.com/openai/v1")
+            self.assertEqual(restarted.mode.currentText(), "Local Only")
+            self.assertEqual(restarted.key.text(), "")
+            self.assertIn("saved", restarted.key_status.text())
+            restarted.mode.setCurrentText("Cloud Priority")
+            self.assertEqual(restarted._remote().key, "groq-test-only")
+            restarted.model.addItem("old-model")
+            restarted.no_billing.setChecked(True)
+            restarted.key.setText("replacement-test-only")
+            with patch.object(restarted, "_launch") as launch:
+                restarted.discover()
+                launch.assert_called_once()
+                self.assertEqual(launch.call_args.args[0].key, "replacement-test-only")
+                self.assertEqual(restarted.key.text(), "")
+                self.assertFalse(restarted.no_billing.isChecked())
+                self.assertEqual(restarted.model.count(), 0)
+            restarted.close()
+
+    def test_gateway_failed_save_preserves_masked_input_and_does_not_discover(self):
+        from PySide6.QtWidgets import QApplication
+        from apollo_gateway_page import GatewayPage
+        from apollo_intelligence_gateway import GatewayError
+        app = QApplication.instance() or QApplication([])
+        with TemporaryDirectory() as root:
+            gateway = GatewayPage(root, lambda: {})
+            gateway.provider.setCurrentIndex(2)
+            gateway.mode.setCurrentText("Cloud Priority")
+            gateway.key.setText("test-retry")
+            with patch("apollo_gateway_page.save_key", side_effect=GatewayError("Cannot save")), \
+                    patch.object(gateway, "_launch") as launch:
+                gateway.discover()
+                launch.assert_not_called()
+                self.assertEqual(gateway.key.text(), "test-retry")
+                self.assertEqual(gateway.status.text(), "Cannot save")
             gateway.close()
 
 

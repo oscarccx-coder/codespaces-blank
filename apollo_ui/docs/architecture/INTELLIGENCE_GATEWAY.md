@@ -44,19 +44,17 @@ guarantee a remote provider's billing configuration.
    No installer or account creation is automatic.
 2. Open the FreeLLMAPI dashboard at http://localhost:3001 and configure reviewed
    free-only providers, hard upstream caps, and the unified key. Avoid LAN exposure.
-3. With owner approval install the optional credential adapter into Apollo's
-   existing virtual environment: from apollo_ui run
-   .venv\\Scripts\\python.exe -m pip install keyring
-   (review the package/version first). The code explicitly selects the Windows
-   Credential Manager backend and has no plaintext fallback. A non-Windows backend
-   has not been implemented.
-4. Start Apollo, use Settings > Setup & Recovery > Intelligence Gateway setup and
-   diagnostics, or its sidebar page. Select an external mode to test connection.
-   Store the unified key using the masked field, then discover ready models.
-   FreeLLMAPI's default base URL is http://localhost:3001/v1. Non-loopback endpoints
-   require HTTPS. A generic OpenAI endpoint can use the transport, but the GUI
-   currently requires FreeLLMAPI-style readiness metadata and will not infer
-   permission from a generic model listing.
+3. No credential package installation is required on Windows. Apollo uses the
+   native current-user Credential Manager API, using per-endpoint entries and
+   reading compatible older keyring entries. A non-Windows secret backend is
+   not implemented; never save keys in plaintext configuration.
+4. Start Apollo, use Settings > API Keys, select a provider and save its key.
+   On the Gateway page select an external mode and discover models. The key
+   persists across restarts and the field stays blank when it is saved. A
+   pasted new key can also be saved and tested in the Gateway page. FreeLLMAPI
+   uses http://localhost:3001/v1; Groq uses https://api.groq.com/openai/v1;
+   OpenRouter uses https://openrouter.ai/api/v1. Other non-loopback endpoints
+   require HTTPS and explicit readiness metadata. Save does not send inference.
 5. Enter a public specialist question, review the selected route, confirm the
    exact submission. Inspect the output as a draft. Cancel interrupts local
    delivery best-effort; upstream cancellation is not guaranteed.
