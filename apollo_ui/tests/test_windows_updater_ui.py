@@ -56,8 +56,9 @@ class UpdateCentreButtonTests(unittest.TestCase):
                 self.app.processEvents()
                 if qprocess.state() != QProcess.ProcessState.NotRunning:
                     observed_running = True
-                if (fixture.install / "README.md").read_text() == "version two\n" and \
-                        qprocess.state() == QProcess.ProcessState.NotRunning and approved.call_count == 1:
+                # Git may briefly unlink README while replacing it on Windows.
+                # Read its final identity only after the child has finished.
+                if qprocess.state() == QProcess.ProcessState.NotRunning and approved.call_count == 1:
                     break
                 time.sleep(0.03)
             self.app.processEvents()
@@ -126,7 +127,7 @@ class UpdateCentreButtonTests(unittest.TestCase):
             self.assertEqual((fixture.install / "README.md").read_text(), "version two\n")
             self.assertEqual(approved.call_count, 1)
             latest = fixture._git("-C", str(fixture.install), "rev-parse", "HEAD").stdout.strip()
-            launch.assert_called_once_with(base, latest)
+            launch.assert_called_once_with(base.resolve(), latest)
             host.close.assert_called_once()
             helper.terminate.assert_called_once()
             self.assertIn("Restart required", panel.findChild(QLabel, "updateActivity").text())

@@ -11,7 +11,7 @@ class RestartTests(unittest.TestCase):
     def test_wait_for_old_process_and_pin_installed_commit(self):
         commit = "a" * 40
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
+            base = Path(tmp).resolve()
             with patch("apollo_updater.wait_for_pid", return_value=True) as wait, \
                  patch("apollo_git_restart.subprocess.check_output", return_value=commit+"\n"), \
                  patch("apollo_git_restart.subprocess.Popen", return_value=Mock(pid=12)) as launch:
@@ -36,7 +36,7 @@ class RestartTests(unittest.TestCase):
 
     def test_launches_detached_helper_with_verified_commit(self):
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
+            base = Path(tmp).resolve()
             for name in ("apollo_git_restart.py", "launch_apollo.pyw"):
                 (base/name).touch()
             with patch("apollo_git_restart.subprocess.Popen") as launch:
