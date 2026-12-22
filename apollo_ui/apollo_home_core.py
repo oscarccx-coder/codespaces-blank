@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, 
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget, QCheckBox, QPlainTextEdit
 
 from apollo_core_activity import CoreActivity, speech_motion_level
+from apollo_theme import Theme
 
 
 GREEN = "#65ff9c"
@@ -30,8 +31,21 @@ class ApolloCoreCanvas(QWidget):
         self._last_tick = time.monotonic()
         self._level = 0.0
         self._background = None
+        self._theme = Theme()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
+
+    def set_apollo_theme(self, theme):
+        if theme != self._theme:
+            self._theme = theme
+            self._background = None
+            self.update()
+
+    def _color(self, value, channel="accent"):
+        return QColor(self._theme.color(value, channel))
+
+    def _rgba(self, r, g, b, alpha, channel="accent"):
+        return QColor(*self._theme.rgb(r, g, b, channel), alpha)
 
     def sizeHint(self):
         return QSize(780, 310)
@@ -98,7 +112,7 @@ class ApolloCoreCanvas(QWidget):
             return self._background[1]
         pixmap = QPixmap(round(self.width() * ratio), round(self.height() * ratio))
         pixmap.setDevicePixelRatio(ratio)
-        pixmap.fill(QColor("#020605"))
+        pixmap.fill(self._color("#020605"))
         p = QPainter(pixmap)
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
@@ -109,10 +123,10 @@ class ApolloCoreCanvas(QWidget):
         p.rotate(-23)
         p.scale(2.8, .65)
         glow = QRadialGradient(QPointF(0, 0), h * .56)
-        glow.setColorAt(0, QColor(44, 131, 73, 80))
-        glow.setColorAt(.32, QColor(21, 86, 46, 60))
-        glow.setColorAt(.72, QColor(9, 34, 23, 24))
-        glow.setColorAt(1, QColor(0, 0, 0, 0))
+        glow.setColorAt(0, self._rgba(44, 131, 73, 80, "glow"))
+        glow.setColorAt(.32, self._rgba(21, 86, 46, 60, "glow"))
+        glow.setColorAt(.72, self._rgba(9, 34, 23, 24, "glow"))
+        glow.setColorAt(1, self._rgba(0, 0, 0, 0))
         p.setPen(Qt.NoPen); p.setBrush(glow)
         p.drawEllipse(QPointF(0, 0), h * .56, h * .56)
         p.restore()
@@ -125,25 +139,24 @@ class ApolloCoreCanvas(QWidget):
             # Tilt the two fine star arms through the surrounding green haze.
             xx = w / 2 + x * .94 + y * .34
             yy = h / 2 - x * .34 + y * .94
-            p.setPen(Qt.NoPen); p.setBrush(QColor(134, 222, 163, rng.randrange(15, 65)))
+            p.setPen(Qt.NoPen); p.setBrush(self._rgba(134, 222, 163, rng.randrange(15, 65), "glow"))
             p.drawEllipse(QPointF(xx, yy), .65, .65)
         for i in range(240):
             x, y = rng.random() * w, rng.random() * h
             bright = rng.randrange(35, 135)
             radius = rng.choice((.45, .6, .8, 1.15))
-            p.setPen(Qt.NoPen); p.setBrush(QColor(165, 230, 191, bright))
+            p.setPen(Qt.NoPen); p.setBrush(self._rgba(165, 230, 191, bright, "glow"))
             p.drawEllipse(QPointF(x, y), radius, radius)
             if i % 33 == 0:
-                p.setPen(QPen(QColor(140, 255, 180, 50), .6))
+                p.setPen(QPen(self._rgba(140, 255, 180, 50, "glow"), .6))
                 p.drawLine(QPointF(x - 3, y), QPointF(x + 3, y))
                 p.drawLine(QPointF(x, y - 3), QPointF(x, y + 3))
         p.end()
         self._background = (key, pixmap)
         return pixmap
 
-    @staticmethod
-    def _circle(p, radius, color, width=1):
-        p.setPen(QPen(QColor(color), width)); p.setBrush(Qt.NoBrush)
+    def _circle(self, p, radius, color, width=1):
+        p.setPen(QPen(self._color(color), width)); p.setBrush(Qt.NoBrush)
         p.drawEllipse(QPointF(0, 0), radius, radius)
 
     def paintEvent(self, event):
@@ -164,9 +177,9 @@ class ApolloCoreCanvas(QWidget):
 
         halo_r = r * (1.82 + .18 * breath)
         halo = QRadialGradient(QPointF(0, 0), halo_r)
-        halo.setColorAt(0, QColor(39, 255, 120, 22 + int(20 * breath)))
-        halo.setColorAt(.5, QColor(37, 255, 123, 12 + int(16 * breath + voice_level * 25)))
-        halo.setColorAt(1, QColor(0, 0, 0, 0))
+        halo.setColorAt(0, self._rgba(39, 255, 120, 22 + int(20 * breath), "glow"))
+        halo.setColorAt(.5, self._rgba(37, 255, 123, 12 + int(16 * breath + voice_level * 25), "glow"))
+        halo.setColorAt(1, self._rgba(0, 0, 0, 0))
         p.setPen(Qt.NoPen); p.setBrush(halo)
         p.drawEllipse(QPointF(0, 0), halo_r, halo_r)
 
@@ -175,11 +188,11 @@ class ApolloCoreCanvas(QWidget):
         for i in range(72):
             angle = i * math.tau / 72
             inner, outer = r * 1.45, r * (1.51 if i % 6 == 0 else 1.48)
-            p.setPen(QPen(QColor("#44845a"), 1 if i % 6 == 0 else .5))
+            p.setPen(QPen(self._color("#44845a"), 1 if i % 6 == 0 else .5))
             p.drawLine(QPointF(math.cos(angle) * inner, math.sin(angle) * inner),
                        QPointF(math.cos(angle) * outer, math.sin(angle) * outer))
         for ring, direction in ((1.2, 1), (1.38, -1)):
-            p.setPen(QPen(QColor(GREEN), 2 if ring == 1.2 else 1.1))
+            p.setPen(QPen(self._color(GREEN), 2 if ring == 1.2 else 1.1))
             for offset, length in ((0, 62), (125, 24), (224, 42)):
                 angle = ((0.0 if self.reduced_motion else self._ring_angle) * direction + offset) % 360
                 p.drawArc(QRectF(-r * ring, -r * ring, r * ring * 2, r * ring * 2), int(angle * 16), length * 16)
@@ -187,17 +200,17 @@ class ApolloCoreCanvas(QWidget):
         if state == "listening":
             for offset in (0, .5):
                 progress = (t * .8 + offset) % 1
-                p.setPen(QPen(QColor(101, 255, 156, int((1 - progress) * 100)), 1))
+                p.setPen(QPen(self._rgba(101, 255, 156, int((1 - progress) * 100)), 1))
                 radius = r * (1.05 + progress * .7)
                 p.drawEllipse(QPointF(0, 0), radius, radius)
 
         sphere_r = r * (.975 + .05 * breath + .025 * voice_level)
         sphere = QRadialGradient(QPointF(-r * .3, -r * .35), r * 1.5)
-        sphere.setColorAt(0, QColor("#1a5633"))
-        sphere.setColorAt(.5, QColor("#062519"))
-        sphere.setColorAt(.72, QColor("#0a4326"))
-        sphere.setColorAt(1, QColor("#020906"))
-        p.setBrush(sphere); p.setPen(QPen(QColor("#56ff94"), 1.4))
+        sphere.setColorAt(0, self._color("#1a5633"))
+        sphere.setColorAt(.5, self._color("#062519"))
+        sphere.setColorAt(.72, self._color("#0a4326"))
+        sphere.setColorAt(1, self._color("#020906"))
+        p.setBrush(sphere); p.setPen(QPen(self._color("#56ff94"), 1.4))
         p.drawEllipse(QPointF(0, 0), sphere_r, sphere_r)
         p.save()
         clip = QPainterPath(); clip.addEllipse(QPointF(0, 0), sphere_r, sphere_r)
@@ -216,7 +229,7 @@ class ApolloCoreCanvas(QWidget):
                 y = (tilt * .87 + z * .36) * sphere_r
                 if j == 0: path.moveTo(x, y)
                 else: path.lineTo(x, y)
-            p.setPen(QPen(QColor(95, 255, 151, 40 + band * 8 + int(energy * 45)), .8))
+            p.setPen(QPen(self._rgba(95, 255, 151, 40 + band * 8 + int(energy * 45)), .8))
             p.drawPath(path)
         # Opposing energy waves open like abstract lips. Measured silence closes
         # them; this is an amplitude response, not a phoneme/viseme prediction.
@@ -234,17 +247,17 @@ class ApolloCoreCanvas(QWidget):
                 if j == 0: path.moveTo(x, y)
                 else: path.lineTo(x, y)
             for width, alpha in ((14, 12), (7, 25), (3, 65), (1.5, 225)):
-                p.setPen(QPen(QColor(105, 255, 160, alpha), width)); p.drawPath(path)
+                p.setPen(QPen(self._rgba(105, 255, 160, alpha, "wave"), width)); p.drawPath(path)
         for i in range(58):
             a = i * 2.39996 + t * .3
             distance = math.sqrt((i + .5) / 58) * sphere_r * .94
-            p.setPen(Qt.NoPen); p.setBrush(QColor(176, 255, 203, 65 + i % 4 * 25))
+            p.setPen(Qt.NoPen); p.setBrush(self._rgba(176, 255, 203, 65 + i % 4 * 25))
             p.drawEllipse(QPointF(math.cos(a) * distance, math.sin(a) * distance), .8, .8)
         p.restore()
         self._circle(p, sphere_r + 3, "#277f45", .7)
 
         # A restrained signal trace below the globe. It animates only for voice.
-        p.setPen(QPen(QColor(GREEN), 1.4))
+        p.setPen(QPen(self._color(GREEN, "wave"), 1.4))
         for i in range(35):
             x = (i - 17) * 3.5
             height = 1.2
@@ -255,7 +268,7 @@ class ApolloCoreCanvas(QWidget):
 
         if w > 650 and self.show_side_labels:
             p.setFont(QFont("Segoe UI", 8))
-            p.setPen(QColor("#5b896b"))
+            p.setPen(self._color("#5b896b", "text"))
             p.drawText(QRectF(22, h * .46, 160, 20), Qt.AlignLeft, "Z S S  L A B O R A T O R I E S")
             p.drawText(QRectF(w - 175, h * .46, 153, 20), Qt.AlignRight, "L O C A L  C O R E")
         p.end()
@@ -448,3 +461,4 @@ class ApolloChatCore(QFrame):
         self.wake.blockSignals(True); self.wake.setChecked(bool(enabled)); self.wake.blockSignals(False)
         self.wake.setEnabled(bool(available) or bool(enabled))
         if self.wake_status.text() != text: self.wake_status.setText(text)
+

@@ -1,0 +1,150 @@
+"""Apollo-wide Qt style controller and Appearance settings."""
+from dataclasses import replace
+from weakref import WeakSet
+
+from PySide6.QtCore import QObject, QEvent, QTimer
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QApplication, QColorDialog, QComboBox, QHBoxLayout, QLabel, QPushButton,
+    QVBoxLayout, QWidget,
+)
+
+from apollo_theme import PRESETS, Theme
+
+
+class ThemeController(QObject):
+    """Recolour Apollo's original QSS, including module-local styles.
+
+    Keep original and last-rendered styles separate so repeated changes are
+    reversible. Newly created and dynamically restyled widgets are picked up
+    after Qt completes its polish/style event.
+    """
+    def __init__(self, parent, theme):
+        super().__init__(parent)
+        self.theme = theme
+        self._pending = WeakSet()
+        self._app = QApplication.instance()
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._flush)
+        self._app.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Polish, QEvent.StyleChange, QEvent.Show) and isinstance(obj, QWidget):
+            self._pending.add(obj)
+            if not self._timer.isActive():
+                self._timer.start(0)
+        return False
+
+    def _flush(self):
+        pending = list(self._pending)
+        self._pending.clear()
+        for widget in pending:
+            self._apply_widget(widget)
+
+    def _apply_widget(self, widget):
+        try:
+            current = widget.styleSheet()
+            original = widget.property("_apollo_theme_original")
+            previous = widget.property("_apollo_theme_rendered")
+            if original is None or current != previous:
+                original = current
+            styled = self.theme.stylesheet(original)
+            if original or current:
+                if widget.property("_apollo_theme_original") != original:
+                    widget.setProperty("_apollo_theme_original", original)
+                if previous != styled:
+                    widget.setProperty("_apollo_theme_rendered", styled)
+            if styled != current:
+                widget.setStyleSheet(styled)
+            update_theme = getattr(widget, "set_apollo_theme", None)
+            if callable(update_theme):
+                update_theme(self.theme)
+        except RuntimeError:
+            # Qt may have deleted a widget while its deferred polish was queued.
+            pass
+
+    def refresh(self, theme=None):
+        if theme is not None:
+            self.theme = theme
+        for widget in self._app.allWidgets():
+            self._apply_widget(widget)
+
+
+class AppearancePage(QWidget):
+    def __init__(self, theme, apply):
+        super().__init__()
+        self.theme = theme
+        self.apply = apply
+        layout = QVBoxLayout(self)
+        heading = QLabel("Appearance")
+        heading.setStyleSheet("font-size:20px;font-weight:700;")
+        layout.addWidget(heading)
+        note = QLabel("Change Apollo's interface colours, including the animated core. Changes apply immediately and are saved locally.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Colour theme"))
+        self.presets = QComboBox()
+        for name, value in PRESETS.items():
+            self.presets.addItem(name, value)
+        self.presets.addItem("Custom")
+        self.presets.currentIndexChanged.connect(self._preset)
+        row.addWidget(self.presets, 1)
+        custom = QPushButton("Choose colour…")
+        custom.clicked.connect(lambda: self._choose("accent"))
+        row.addWidget(custom)
+        layout.addLayout(row)
+        self.buttons = {}
+        self.values = {}
+        for key, title in (("text", "Text"), ("glow", "Core backlight"), ("wave", "Speech waveform")):
+            row = QHBoxLayout()
+            row.addWidget(QLabel(title))
+            value = QLabel()
+            self.values[key] = value
+            row.addWidget(value, 1)
+            choose = QPushButton("Choose colour…")
+            choose.clicked.connect(lambda checked=False, role=key: self._choose(role))
+            row.addWidget(choose)
+            reset = QPushButton("Follow theme")
+            reset.clicked.connect(lambda checked=False, role=key: self._change(role, None))
+            row.addWidget(reset)
+            self.buttons[key] = reset
+            layout.addLayout(row)
+        restore = QPushButton("Restore original Apollo colours")
+        restore.clicked.connect(lambda: self._set_theme(Theme()))
+        layout.addWidget(restore)
+        layout.addStretch()
+        self._sync()
+
+    def _sync(self):
+        blocked = self.presets.blockSignals(True)
+        index = next((i for i, value in enumerate(PRESETS.values()) if value == self.theme.accent), len(PRESETS))
+        self.presets.setCurrentIndex(index)
+        self.presets.blockSignals(blocked)
+        for key, value in self.values.items():
+            colour = getattr(self.theme, key)
+            value.setText(colour or "Follows theme")
+            self.buttons[key].setEnabled(colour is not None)
+
+    def _preset(self, index):
+        if 0 <= index < len(PRESETS):
+            self._change("accent", list(PRESETS.values())[index])
+        else:
+            self._choose("accent")
+            self._sync()
+
+    def _choose(self, role):
+        initial = getattr(self.theme, role) or self.theme.accent or "#65ff9c"
+        colour = QColorDialog.getColor(QColor(initial), self, "Choose Apollo colour")
+        if colour.isValid():
+            self._change(role, colour.name())
+
+    def _change(self, role, value):
+        self._set_theme(replace(self.theme, **{role: value}))
+
+    def _set_theme(self, theme):
+        if theme != self.theme:
+            self.theme = theme
+            self.apply(theme)
+        self._sync()
