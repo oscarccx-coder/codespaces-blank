@@ -4,14 +4,19 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+import time
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QPoint
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget, QStackedWidget, QLineEdit, QVBoxLayout
 from apollo_desktop import DesktopPage, DesktopTaskbar, DESKTOP_STYLE, desktop_entries, matching_entries
 from apollo_module_catalog import main_app_for
+from apollo_desktop_layout import DesktopLayoutStore
+from apollo_desktop_board import CELL
+from apollo_core_activity import CoreActivity, resolve_activity
 
 CATALOG = [
     {"kind": "module", "module_id": "project_studio", "title": "Project Studio",
@@ -78,6 +83,118 @@ class DesktopTests(unittest.TestCase):
         page.open_button.click()
         self.assertEqual(inspected, [True])
         self.assertEqual(len(opened), 1)
+
+    def test_desktop_positions_swap_remove_and_persist(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "desktop_layout.json"
+            store = DesktopLayoutStore(path)
+            previous = store.positions()
+            self.assertTrue(store.move("Chat", (6, 2)))
+            self.assertTrue(store.move("Coding", (6, 2)))  # occupied cells swap
+            self.assertEqual(store.positions()["Coding"], (6, 2))
+            self.assertEqual(store.positions()["Chat"], previous["Coding"])
+            self.assertFalse(store.move("Chat", (-1, 0)))
+            store.add("module::project_studio", columns=7)
+            store.remove("Hub")
+            reopened = DesktopLayoutStore(path)
+            self.assertEqual(reopened.positions(), store.positions())
+            self.assertNotIn("Hub", reopened.positions())
+            self.assertEqual(len(set(reopened.positions().values())), len(reopened.positions()))
+
+    def test_personal_shortcuts_add_remove_independent_of_sidebar(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "desktop_layout.json"
+            page = DesktopPage(lambda _: False, layout_path=path)
+            self.addCleanup(page.close)
+            page.set_catalog(CATALOG)
+            page.category.setCurrentText("All")
+            page.search.setText("project studio")
+            page.apps.setCurrentRow(0)
+            changed_sidebar = []
+            page.pin_requested.connect(changed_sidebar.append)
+            page.desktop_pin_button.click()
+            key = "module::project_studio"
+            self.assertIn(key, page.layout_store.positions())
+            self.assertFalse(changed_sidebar)
+            page.search.clear()
+            page.category.setCurrentText("Desktop")
+            self.assertIn(key, page.board.buttons)
+            page.board.select(key)
+            page.desktop_pin_button.click()
+            self.assertNotIn(key, page.board.buttons)
+            self.assertNotIn(key, DesktopLayoutStore(path).positions())
+            self.assertFalse(changed_sidebar)
+
+    def test_actual_mouse_drag_saves_grid_position_and_keeps_launch_separate(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "desktop_layout.json"
+            catalog = CATALOG + [{"kind": "core", "target": "Chat", "title": "Chat",
+                                  "available": True, "description": "Chat"}]
+            page = DesktopPage(lambda _: False, layout_path=path)
+            self.addCleanup(page.close)
+            page.set_catalog(catalog)
+            page.resize(1100, 650)
+            page.show()
+            QTest.qWait(80)
+            button = page.board.buttons["Chat"]
+            calls = []
+            page.launch_requested.connect(calls.append)
+            center = button.rect().center()
+            QTest.mousePress(button, Qt.LeftButton, pos=center)
+            QTest.mouseMove(button, center+QPoint(4*CELL.width(), -CELL.height()), delay=40)
+            QTest.mouseRelease(button, Qt.LeftButton, pos=button.rect().center())
+            self.assertEqual(page.layout_store.positions()["Chat"], (4, 0))
+            self.assertEqual(calls, [])
+            # Double-click opens, whereas merely dragging never executes a module.
+            QTest.mouseDClick(button, Qt.LeftButton, pos=button.rect().center())
+            self.assertEqual(calls, ["Chat"])
+            page.close()
+            reopened = DesktopPage(lambda _: False, layout_path=path)
+            self.addCleanup(reopened.close)
+            reopened.set_catalog(catalog)
+            self.assertEqual(reopened.layout_store.positions()["Chat"], (4, 0))
+            self.assertEqual(reopened.board.buttons["Chat"].pos(), QPoint(4*CELL.width()+6, 6))
+
+    def test_live_wallpaper_tracks_existing_activity_and_stops_when_hidden(self):
+        page = DesktopPage(lambda _: False)
+        self.addCleanup(page.close)
+        page.setStyleSheet(DESKTOP_STYLE)
+        page.resize(900, 600)
+        page.show()
+        speaking = CoreActivity("speaking", "Speaking", "Voice playback", .8, True)
+        page.set_activity(speaking)
+        QTest.qWait(180)
+        self.assertEqual(page.wallpaper.activity, speaking)
+        self.assertEqual(page.activity_label.text(), "Apollo · Speaking")
+        self.assertGreater(page.wallpaper._level, 0)
+        self.assertTrue(page.wallpaper.timer.isActive())
+        page.hide()
+        QTest.qWait(30)
+        self.assertFalse(page.wallpaper.timer.isActive())
+        page.show()
+        page.set_reduced_motion(True)
+        self.assertFalse(page.wallpaper.timer.isActive())
+        self.assertTrue(page.wallpaper.reduced_motion)
+
+    def test_main_core_refresh_routes_observed_speech_to_desktop(self):
+        desktop = Mock()
+        desktop.isVisible.return_value = True
+        host = SimpleNamespace(home_core=Mock(), desktop_page=desktop, isMinimized=lambda: False,
+            module_manager=Mock(), chat_wake=Mock(enabled=False, capturing=False),
+            speech_task=None, stt_task=None, chat_busy=False, _core_tool="", _core_error=("", 0.0),
+            runtime=Mock(), speech_muted=False, client=SimpleNamespace(model="local-test"))
+        host.home_core.isVisible.return_value = False
+        host.runtime.active_capabilities.return_value = []
+        voice = Mock()
+        voice.playback_activity.return_value = {"playing": True, "level": .6, "level_available": True}
+        host.module_manager.try_ui_records.return_value = {
+            "voice_imprint_trainer": {"enabled": True, "instance": voice}}
+        window_method("_refresh_home_core", resolve_activity=resolve_activity, time=time)(host)
+        activity = desktop.set_activity.call_args.args[0]
+        self.assertEqual(activity.state, "speaking")
+        self.assertEqual(activity.level, .6)
+        self.assertTrue(activity.level_available)
+        host.home_core.set_activity.assert_not_called()
 
     def test_taskbar_switch_reopen_close_and_overflow(self):
         bar = DesktopTaskbar()

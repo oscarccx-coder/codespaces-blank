@@ -1109,7 +1109,9 @@ class ApolloWindow(QMainWindow):
         self.pages["Memory"] = scroll_page(self._build_memory())
         self.pages["Settings"] = self._build_settings()
         self.desktop_page = DesktopPage(
-            lambda key: key in self.nav_buttons and self.sidebar_state.is_visible(key)
+            lambda key: key in self.nav_buttons and self.sidebar_state.is_visible(key),
+            layout_path=STORAGE.state_file("shell/desktop_layout.json"),
+            reduced_motion=bool(self.ui_state.get("core_reduced_motion", False)),
         )
         self.desktop_page.launch_requested.connect(self._activate_desktop_key)
         self.desktop_page.manage_requested.connect(lambda: self.switch_page("Modules"))
@@ -1816,6 +1818,8 @@ class ApolloWindow(QMainWindow):
         self.ui_state["core_reduced_motion"] = bool(reduced)
         if hasattr(self, "chat_workspace"):
             self.chat_workspace.core_header.canvas.set_reduced_motion(reduced)
+        if hasattr(self, "desktop_page"):
+            self.desktop_page.set_reduced_motion(reduced)
         self._queue_ui_state_save()
 
     def _report_core_error(self, message):
@@ -1839,7 +1843,9 @@ class ApolloWindow(QMainWindow):
         chat_core = getattr(workspace, "core_header", None)
         home_visible = hasattr(self, "home_core") and self.home_core.isVisible() and not self.home_core.visibleRegion().isEmpty()
         chat_visible = chat_core is not None and chat_core.isVisible()
-        if not (home_visible or chat_visible or self.chat_wake.enabled):
+        desktop = getattr(self, "desktop_page", None)
+        desktop_visible = desktop is not None and desktop.isVisible() and not self.isMinimized()
+        if not (home_visible or chat_visible or desktop_visible or self.chat_wake.enabled):
             return
         records = self.module_manager.try_ui_records("text_to_speech", "voice_imprint_trainer", "voice_agent")
         fresh = records is not None
@@ -1889,6 +1895,7 @@ class ApolloWindow(QMainWindow):
         )
         if home_visible: self.home_core.set_activity(activity)
         if chat_visible: chat_core.set_activity(activity)
+        if desktop_visible: desktop.set_activity(activity)
         record = records.get("text_to_speech")
         available = bool(fresh and record and record.get("enabled") and record.get("instance") is not None)
         temporary = workspace is not None and workspace.session_store.temporary
