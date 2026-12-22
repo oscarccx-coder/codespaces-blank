@@ -1,5 +1,6 @@
 """Apollo's native desktop launcher and taskbar. No module execution on discovery."""
-from PySide6.QtCore import Qt, QSize, Signal, QRect
+from pathlib import Path
+from PySide6.QtCore import Qt, QSize, Signal, QRect, QEvent
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import (
     QWidget, QLabel, QVBoxLayout, QHBoxLayout, QLineEdit, QComboBox,
@@ -13,6 +14,7 @@ from apollo_home_core import ApolloCoreCanvas
 from apollo_desktop_layout import DesktopLayoutStore
 from apollo_desktop_board import ShortcutBoard
 from apollo_sidebar_button import SidebarButton
+from apollo_desktop_widgets import WidgetPreferences, ChatWidget, ClockWidget, WIDGET_STYLE
 
 CORE_GROUPS = {
     "Chat": "Everyday", "Medical": "Everyday", "Train": "Memory & Learning",
@@ -127,12 +129,16 @@ class DesktopPage(QWidget):
     manage_requested = Signal()
     pin_requested = Signal(str)
     refresh_requested = Signal()
+    widget_visibility_changed = Signal(str, bool)
+    mode_changed = Signal(bool)
 
     def __init__(self, is_pinned, parent=None, *, layout_path=None, reduced_motion=False):
         super().__init__(parent)
         self.setObjectName("apolloDesktop")
         self.layout_store = DesktopLayoutStore(layout_path)
         self._board_active = False
+        self.widget_preferences = WidgetPreferences(Path(layout_path).with_name('desktop_widgets.json') if layout_path else None)
+        self.widgets = {}
         self._is_pinned = is_pinned
         self._rows = []
         layout = QVBoxLayout(self)
@@ -147,7 +153,10 @@ class DesktopPage(QWidget):
         self.activity_label.setObjectName("desktopActivity")
         self.activity_label.setTextFormat(Qt.PlainText)
         heading.addWidget(self.activity_label)
-        layout.addLayout(heading)
+        self.heading_panel = QWidget()
+        self.heading_panel.setLayout(heading)
+        heading.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.heading_panel)
         actions = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setPlaceholderText("Find an application…")
@@ -162,7 +171,10 @@ class DesktopPage(QWidget):
         self.view_mode.addItems(["Icons", "List"])
         self.view_mode.setAccessibleName("Application view")
         actions.addWidget(self.view_mode)
-        layout.addLayout(actions)
+        self.actions_panel = QWidget()
+        self.actions_panel.setLayout(actions)
+        actions.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.actions_panel)
 
         self.count = QLabel()
         self.count.setObjectName("desktopCount")
@@ -172,7 +184,10 @@ class DesktopPage(QWidget):
         self.reset_button.setMinimumHeight(38)
         self.reset_button.clicked.connect(self._reset_layout)
         status_row.addWidget(self.reset_button)
-        layout.addLayout(status_row)
+        self.status_panel = QWidget()
+        self.status_panel.setLayout(status_row)
+        status_row.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.status_panel)
         self.apps = QListWidget()
         self.apps.setObjectName("desktopApps")
         self.delegate = AppTileDelegate(self.apps)
@@ -220,11 +235,11 @@ class DesktopPage(QWidget):
         self.wallpaper_fade = QGraphicsOpacityEffect(self.wallpaper)
         self.wallpaper_fade.setOpacity(.45)
         self.wallpaper.setGraphicsEffect(self.wallpaper_fade)
-        surface = QFrame()
+        surface = self.surface = QFrame()
         surface.setObjectName("desktopSurface")
         surface.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         surface.setMinimumHeight(100)
-        layers = QStackedLayout(surface)
+        layers = self.layers = QStackedLayout(surface)
         layers.setContentsMargins(2, 2, 2, 2)
         layers.setStackingMode(QStackedLayout.StackAll)
         layers.addWidget(self.wallpaper)
@@ -232,7 +247,7 @@ class DesktopPage(QWidget):
         layers.setCurrentWidget(self.views)
         layout.addWidget(surface, 1)
 
-        panel = QFrame()
+        panel = self.details_panel = QFrame()
         panel.setObjectName("desktopDetails")
         details = QVBoxLayout(panel)
         details.setContentsMargins(14, 10, 14, 10)
@@ -270,7 +285,110 @@ class DesktopPage(QWidget):
         self.desktop_pin_button.clicked.connect(self._toggle_desktop_shortcut)
         self.manage_button.clicked.connect(self.manage_requested.emit)
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
+        # Widgets live above the scroll viewport so their positions are independent
+        # of shortcut scrolling and are not affected by an overlay taskbar.
+        viewport = self.board_scroll.viewport()
+        self.widgets = {"chat": ChatWidget(viewport), "clock": ClockWidget(viewport)}
+        for key, widget in self.widgets.items():
+            widget.hide()
+            widget.close_requested.connect(lambda k=key: self.set_widget_enabled(k, False))
+            widget.position_changed.connect(lambda k=key: self._save_widget_position(k))
+        viewport.installEventFilter(self)
+        self.board.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.board.customContextMenuRequested.connect(self._desktop_context_menu)
+        self.board.shortcut_menu_requested.connect(self._shortcut_context_menu)
         self._set_mode()
+
+    def bind_chat(self, workspace, open_chat, send_chat, extra_busy):
+        self.widgets["chat"].bind(workspace, open_chat, send_chat, extra_busy)
+
+    def show_desktop(self):
+        self.search.clear()
+        self.view_mode.setCurrentIndex(0)
+        self.category.setCurrentText("Desktop")
+        self._render()
+
+    def show_catalog(self):
+        self.category.setCurrentText("All")
+        self.search.clear()
+        self.search.setFocus()
+
+    def eventFilter(self, watched, event):
+        if watched is self.board_scroll.viewport() and event.type() == QEvent.Resize:
+            self._position_widgets()
+        return super().eventFilter(watched, event)
+
+    def _position_widgets(self):
+        for key, widget in self.widgets.items():
+            enabled, x, y = self.widget_preferences.values[key]
+            visible = enabled and self._board_active
+            if visible:
+                widget.place(x, y)
+            widget.setVisible(visible)
+            if visible:
+                widget.raise_()
+
+    def set_widget_enabled(self, key, enabled):
+        if key not in self.widgets:
+            return
+        _, x, y = self.widget_preferences.values[key]
+        try:
+            self.widget_preferences.replace(key, (bool(enabled), x, y))
+        except (OSError, ValueError) as exc:
+            self._show_layout_error(str(exc))
+        self._position_widgets()
+        self.widget_visibility_changed.emit(key, self.widget_preferences.values[key][0])
+
+    def _save_widget_position(self, key):
+        enabled, old_x, old_y = self.widget_preferences.values[key]
+        x, y = self.widgets[key].normalized_position()
+        dx, dy = self.widgets[key].bounds()
+        try:
+            self.widget_preferences.replace(key, (enabled, x if dx else old_x, y if dy else old_y))
+        except (OSError, ValueError) as exc:
+            self._show_layout_error(str(exc))
+            self._position_widgets()
+
+    def _populate_widget_menu(self, menu):
+        for key, title in (("chat", "Apollo Chat"), ("clock", "Clock")):
+            action = menu.addAction(title)
+            action.setCheckable(True)
+            action.setChecked(self.widget_preferences.values[key][0])
+            action.triggered.connect(lambda checked, k=key: self.set_widget_enabled(k, checked))
+
+    def _desktop_context_menu(self, point):
+        menu = QMenu(self)
+        menu.addAction("All applications").triggered.connect(self.show_catalog)
+        self._populate_widget_menu(menu.addMenu("Desktop widgets"))
+        menu.addSeparator()
+        menu.addAction("Reset shortcut layout").triggered.connect(self._reset_layout)
+        menu.exec(self.board.mapToGlobal(point))
+
+    def _shortcut_context_menu(self, key, global_point):
+        self.board.select(key)
+        row = self._selected()
+        if not row:
+            return
+        menu = QMenu(self)
+        menu.addAction("Open" if row.get("available") else "Inspect in Modules").triggered.connect(self._open)
+        menu.addAction("Remove shortcut").triggered.connect(self._toggle_desktop_shortcut)
+        if self.pin_button.isEnabled():
+            menu.addAction(self.pin_button.text()).triggered.connect(self._pin)
+        menu.addSeparator()
+        menu.addAction("All applications").triggered.connect(self.show_catalog)
+        menu.exec(global_point)
+
+    def _set_clean_chrome(self):
+        clean = self._board_active
+        for panel in (self.heading_panel, self.actions_panel, self.status_panel, self.details_panel):
+            panel.setVisible(not clean)
+        self.layout().setContentsMargins(*( (0, 0, 0, 0) if clean else (22, 18, 22, 14)))
+        self.layout().setSpacing(0 if clean else 12)
+        self.layers.setContentsMargins(*( (0, 0, 0, 0) if clean else (2, 2, 2, 2)))
+        self.surface.setProperty("cleanDesktop", clean)
+        self.surface.style().unpolish(self.surface)
+        self.surface.style().polish(self.surface)
+        self.mode_changed.emit(clean)
 
     def set_apollo_theme(self, theme):
         self.delegate.theme = theme
@@ -355,6 +473,7 @@ class DesktopPage(QWidget):
         positions = self.layout_store.positions()
         self._board_active = category == "Desktop" and not query and self.view_mode.currentIndex() == 0
         self.reset_button.setVisible(self._board_active)
+        self._set_clean_chrome()
         if self._board_active:
             self.views.setCurrentWidget(self.board_scroll)
             self.board.set_rows(self._rows,
@@ -363,8 +482,10 @@ class DesktopPage(QWidget):
             self.count.setText(f"{count} shortcuts · Drag to arrange · Double-click to open" if count
                                else "No shortcuts. Choose All to add applications.")
             self._selection_changed()
+            self._position_widgets()
             return
         self.views.setCurrentWidget(self.apps)
+        self._position_widgets()
         rows = matching_entries(self._rows, query, "All" if category in ("Desktop", "Pinned") else category)
         if category == "Pinned":
             rows = [row for row in rows if self._is_pinned(row["key"])]
@@ -433,6 +554,9 @@ class DesktopTaskbar(QFrame):
     edge_requested = Signal(str)
     fullscreen_requested = Signal()
     quit_requested = Signal()
+    catalog_requested = Signal()
+    widget_requested = Signal(str, bool)
+    auto_hide_requested = Signal(bool)
 
     def __init__(self, parent=None, *, edge="left"):
         super().__init__(parent)
@@ -494,9 +618,23 @@ class DesktopTaskbar(QFrame):
         self.fullscreen.setToolTip("Toggle fullscreen workspace (F11). Escape exits fullscreen.")
         self.fullscreen.clicked.connect(self.fullscreen_requested.emit)
         self.dock_layout.addWidget(self.fullscreen)
-        self.options = QPushButton("Taskbar")
-        self.options.setToolTip("Move the taskbar to any screen edge")
+        self.options = QPushButton("Menu")
+        self.options.setToolTip("Applications, desktop widgets and taskbar options · F10 reveals taskbar")
         self.options_menu = QMenu(self.options)
+        self.options_menu.addAction("All applications").triggered.connect(self.catalog_requested.emit)
+        widgets_menu = self.options_menu.addMenu("Desktop widgets")
+        self.widget_actions = {}
+        for key, title in (("chat", "Apollo Chat"), ("clock", "Clock")):
+            action = widgets_menu.addAction(title)
+            action.setCheckable(True)
+            action.triggered.connect(lambda checked, k=key: self.widget_requested.emit(k, checked))
+            self.widget_actions[key] = action
+        self.options_menu.addSeparator()
+        self.auto_hide_action = self.options_menu.addAction("Auto-hide taskbar")
+        self.auto_hide_action.setCheckable(True)
+        self.auto_hide_action.setChecked(True)
+        self.auto_hide_action.triggered.connect(self.auto_hide_requested.emit)
+        self.options_menu.addSeparator()
         self.edge_actions = {}
         for item in TASKBAR_EDGES:
             action = self.options_menu.addAction("Dock " + item)
@@ -638,6 +776,7 @@ QWidget#apolloDesktop QLabel { background: transparent; }
 QLabel#desktopCount { color: #9fc8c1; font-size: 12px; }
 QLabel#desktopSelection { color: #e7fffb; font-size: 16px; font-weight: 700; }
 QFrame#desktopSurface { background: #061617; border: 1px solid #135a53; border-radius: 8px; }
+QFrame#desktopSurface[cleanDesktop="true"] { border: 0; border-radius: 0; }
 QLabel#desktopActivity { color: #9ff7e5; font-weight: 600; }
 QStackedWidget#desktopViews, QScrollArea#desktopBoardScroll, QWidget#desktopBoard,
 QWidget#desktopBoardViewport, QListWidget#desktopApps, QWidget#desktopAppsViewport {
@@ -649,6 +788,7 @@ QListWidget#desktopApps::item:hover { background: #0b282a; border: 1px solid #17
 QListWidget#desktopApps::item:selected { background: #0c3935; border: 1px solid #24caae; }
 QFrame#desktopDetails, QFrame#desktopTaskbar { background: #0a2223;
     border: 1px solid #135a53; border-radius: 8px; }
+QFrame#desktopTaskbar { border-radius: 0; }
 QFrame#desktopTaskbar QPushButton { padding: 7px 12px; border-radius: 6px; }
 QFrame#desktopTaskbar QPushButton:checked { background: #0c3935; border: 1px solid #24caae; }
 QLabel#taskbarSection { color: #9fc8c1; background: transparent; font-weight: 600; padding: 6px 3px; }
@@ -663,4 +803,4 @@ QTabBar#desktopTasks::tab { padding: 8px 12px; min-width: 70px;
 QTabBar#desktopTasks::tab:selected { border-bottom: 2px solid #24caae; }
 QTabBar#desktopTasks[desktopForeground="false"]::tab:selected {
     background: #081f20; color: #9fc8c1; border-color: #135a53; }
-"""
+""" + WIDGET_STYLE
