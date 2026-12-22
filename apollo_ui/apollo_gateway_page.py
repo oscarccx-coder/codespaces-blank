@@ -33,6 +33,8 @@ class _Worker(QObject):
 
 
 class GatewayPage(QWidget):
+    models_changed = Signal()
+
     def __init__(self, base_dir, config_reader):
         super().__init__()
         self.base_dir = Path(base_dir)
@@ -124,6 +126,7 @@ class GatewayPage(QWidget):
         self.model.clear()
         self.no_billing.setChecked(False)
         self.status.setText("Endpoint changed. Recheck connection.")
+        self.models_changed.emit()
 
     def load_preferences(self):
         try:
@@ -209,6 +212,7 @@ class GatewayPage(QWidget):
                 self.model.clear()
                 self.model.addItems(sorted(self.available))
                 self.discovery_url = url
+                self.models_changed.emit()
                 self.status.setText(f"Connected. {len(self.available)} explicitly ready model IDs. Readiness is not proof of zero cost or capability.")
             self._launch(transport, lambda: transport.discover(True), finish)
         except GatewayError as exc:

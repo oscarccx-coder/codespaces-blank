@@ -1,21 +1,22 @@
 """Qt Update Centre integration: click real button and run Git against local remote.
 
-Windows-only, offline, no owner installation updated or code executed.
+Offline Qt/Git test on Windows and Linux. No owner installation is changed.
 """
 from __future__ import annotations
 
 import os
+import importlib.util
 from pathlib import Path
 import shutil
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-@unittest.skipUnless(os.name == "nt" and shutil.which("git"), "Windows Git only")
+@unittest.skipUnless(shutil.which("git") and importlib.util.find_spec("PySide6"), "Qt and Git required")
 class UpdateCentreButtonTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -42,16 +43,13 @@ class UpdateCentreButtonTests(unittest.TestCase):
         self.addCleanup(panel.close)
         buttons = {button.text(): button for button in panel.findChildren(QPushButton)}
         self.assertIn("Update from Git (main)", buttons)
-        self.assertIn("Update Apollo (Git main)", buttons)
+        self.assertIn("Update & restart (Git main)", buttons)
         qprocesses = panel.findChildren(QProcess)
         self.assertEqual(len(qprocesses), 1)
         qprocess = qprocesses[0]
 
-        with patch.object(QMessageBox, "question", side_effect=[
-            QMessageBox.StandardButton.Yes,  # Authorize disposable Git fast-forward
-            QMessageBox.StandardButton.No,   # Don't relaunch any application
-        ]) as approved, patch.object(QMessageBox, "warning") as warned:
-            buttons["Update Apollo (Git main)"].click()
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes) as approved, patch.object(QMessageBox, "warning") as warned:
+            buttons["Update & restart (Git main)"].click()
             deadline = time.monotonic() + 20
             observed_running = False
             while time.monotonic() < deadline:
@@ -59,7 +57,7 @@ class UpdateCentreButtonTests(unittest.TestCase):
                 if qprocess.state() != QProcess.ProcessState.NotRunning:
                     observed_running = True
                 if (fixture.install / "README.md").read_text() == "version two\n" and \
-                        qprocess.state() == QProcess.ProcessState.NotRunning and approved.call_count >= 2:
+                        qprocess.state() == QProcess.ProcessState.NotRunning and approved.call_count == 1:
                     break
                 time.sleep(0.03)
             self.app.processEvents()
@@ -73,7 +71,7 @@ class UpdateCentreButtonTests(unittest.TestCase):
             trace += "\nQProcess: " + qprocess.errorString()
             self.assertEqual(qprocess.state(), QProcess.ProcessState.NotRunning, trace)
             self.assertEqual((fixture.install / "README.md").read_text(), "version two\n", trace)
-            self.assertGreaterEqual(approved.call_count, 2)
+            self.assertEqual(approved.call_count, 1)
             self.assertIn("SHA256-verified private backup", approved.call_args_list[0].args[2])
             backups = fixture.install.parent / "Apollo-Private-Backups"
             self.assertTrue(backups.is_dir(), "Git update must create an external backup")
@@ -83,7 +81,61 @@ class UpdateCentreButtonTests(unittest.TestCase):
 
         output = "\n".join(label.text() for label in panel.findChildren(QLabel))
         self.assertIn("Restart required", output)
+        from PySide6.QtWidgets import QProgressBar
+        bar = panel.findChild(QProgressBar, "updateProgressBar")
+        self.assertEqual(bar.maximum(), 6)
+        self.assertEqual(bar.value(), 6)
+        self.assertIn("restart required", bar.format())
+        # Check again: code 0 without an actual commit advance is not an install.
+        buttons["Check Git main"].click()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and qprocess.state() != QProcess.NotRunning:
+            self.app.processEvents()
+            time.sleep(.03)
+        self.app.processEvents()
+        self.assertIn("already up to date", panel.findChild(QLabel, "updateActivity").text())
 
+
+    def test_update_restarts_after_one_confirmation_and_waits_for_close(self):
+        from PySide6.QtCore import QProcess
+        from PySide6.QtWidgets import QPushButton, QMessageBox, QLabel
+        from tests.test_git_updater_windows import WindowsMainGitUpdateTests
+        from modules.update_manager.module import Module
+        fixture = WindowsMainGitUpdateTests("test_real_local_origin_fast_forward_from_numbered_setup")
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture._make_remote_update()
+        host = Mock(pages={}, chat_workspace=None, _git_update_running=False,
+                    _running_git_commit=fixture._git("-C", str(fixture.install), "rev-parse", "HEAD").stdout.strip())
+        host.close.return_value = False  # Simulate a graceful close veto.
+        base = fixture.install / "apollo_ui"
+        panel = Module({"base_dir": base}).build_ui(ui_context={"apollo_window": host})
+        self.addCleanup(panel.close)
+        button = panel.findChild(QPushButton, "primaryAction")
+        process = panel.findChild(QProcess)
+        helper = Mock()
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes) as approved, \
+             patch("apollo_git_restart.schedule_restart", return_value=helper) as launch:
+            button.click()
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline and not helper.terminate.called:
+                self.app.processEvents()
+                time.sleep(.03)
+            self.app.processEvents()
+            self.assertEqual(process.state(), QProcess.NotRunning)
+            self.assertEqual((fixture.install / "README.md").read_text(), "version two\n")
+            self.assertEqual(approved.call_count, 1)
+            latest = fixture._git("-C", str(fixture.install), "rev-parse", "HEAD").stdout.strip()
+            launch.assert_called_once_with(base, latest)
+            host.close.assert_called_once()
+            helper.terminate.assert_called_once()
+            self.assertIn("Restart required", panel.findChild(QLabel, "updateActivity").text())
+            self.assertFalse(host._git_update_running)
+            # Retry now that the host can close; no second Git merge is run.
+            host.close.return_value = True
+            panel.findChild(QPushButton, "gitRestartNow").click()
+            self.assertEqual(launch.call_count, 2)
+            self.assertEqual(host.close.call_count, 2)
 
     def test_backup_ui_controls_are_visible_and_not_model_callable(self):
         from PySide6.QtWidgets import QPushButton

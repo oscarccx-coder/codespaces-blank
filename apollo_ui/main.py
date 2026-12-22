@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from memory import MemoryStore
 from ollama_client import OllamaClient
 from apollo_gateway_page import GatewayPage
+from apollo_git_restart import local_head, NOTICE_ENV, COMMIT
 from workers import ChatTask, ModuleRepairTask, ModuleActionTask
 from module_manager import ModuleManager
 from module_repair_engine import ModuleRepairEngine
@@ -40,6 +41,7 @@ from apollo_model_memory import PROFILES, normalize_profile, memory_advice
 from apollo_module_catalog import GROUPS, group_for, is_visible, main_app_for
 from apollo_core_activity import resolve_activity
 from apollo_home_core import ApolloSpeakCore
+from apollo_speak_models import SpeakModelControls
 from apollo_theme import Theme
 from apollo_theme_ui import AppearancePage, ThemeController
 from apollo_ui_layout import scroll_page, wrap_long_labels
@@ -604,6 +606,8 @@ class ApolloWindow(QMainWindow):
         super().__init__()
 
         self.config = APOLLO_CONFIG.load()
+        self._running_git_commit = local_head(BASE_DIR) if (BASE_DIR.parent / ".git").exists() or (BASE_DIR / ".git").exists() else None
+        self._git_update_running = False
 
         self.memory = MemoryStore(STORAGE.database(self.config["database"]))
         self.client = OllamaClient(
@@ -1124,6 +1128,7 @@ class ApolloWindow(QMainWindow):
 
         self.pages["Hub"] = scroll_page(self._build_hub())
         self.pages["Chat"] = scroll_page(self._build_chat())
+        self.pages["Gateway"] = GatewayPage(BASE_DIR, APOLLO_CONFIG.load)
         self.pages["Speak"] = scroll_page(self._build_speak())
         self.pages["Medical"] = scroll_page(self._build_medical())
         self.pages["Train"] = scroll_page(self._build_train())
@@ -1133,7 +1138,6 @@ class ApolloWindow(QMainWindow):
         self.pages["System"] = scroll_page(self._build_system())
         self.pages["Memory"] = scroll_page(self._build_memory())
         self.pages["Settings"] = self._build_settings()
-        self.pages["Gateway"] = GatewayPage(BASE_DIR, APOLLO_CONFIG.load)
 
         for name in [
             "Speak", "Hub", "Chat", "Medical", "Train", "Web",
@@ -1710,6 +1714,9 @@ class ApolloWindow(QMainWindow):
         core.wake_changed.connect(self._toggle_wake_word)
         core.fullscreen_requested.connect(self._toggle_speak_fullscreen)
         core.send_requested.connect(self._send_from_speak)
+        core.model_controls = SpeakModelControls(self.chat_workspace, self.pages["Gateway"],
+                                                  lambda: self.switch_page("Gateway"), core)
+        core.layout().insertWidget(1, core.model_controls)
         composer = self.chat_workspace.composer
         core.sync_draft(composer.text())
         composer.textChanged.connect(lambda: core.sync_draft(composer.text()))
@@ -1857,13 +1864,15 @@ class ApolloWindow(QMainWindow):
         if home_visible and hasattr(self.home_core, "draft") and workspace is not None:
             busy = bool(workspace.busy or workspace.io_busy or self.stt_task is not None or self.chat_wake.capturing)
             self.home_core.draft.setReadOnly(busy)
+            self.home_core.model_controls.set_busy(busy)
             self.home_core.send.setEnabled(not busy and bool(workspace.composer.text().strip()))
             self.home_core.listen.setEnabled(not busy and available and not temporary)
             self.home_core.set_wake_status(chat_core.wake.isChecked(), chat_core.wake.text(),
                                            chat_core.wake_status.text(), chat_core.wake.isEnabled())
             self.home_core.message_status.setText(str(workspace.status.text())[:180])
         model = getattr(getattr(workspace, "turn_client", None), "model", None) if self.chat_busy else None
-        self.home_core.model.setText(str(model or self.client.model)[:48])
+        selected = workspace.models.currentText().strip() if workspace is not None else ""
+        self.home_core.model.setText(str(model or selected or self.client.model)[:48])
 
     def toggle_hub_edit_mode(self, force=None):
         if force is None:
@@ -6930,6 +6939,10 @@ class ApolloWindow(QMainWindow):
         self.hub_learning.setText(f"{learned} learned items")
 
     def closeEvent(self, event):
+        if getattr(self, "_git_update_running", False):
+            self.statusBar().showMessage("Apollo is updating — wait for the Git operation to finish.", 6000)
+            event.ignore()
+            return
         gateway = getattr(self, "pages", {}).get("Gateway")
         if gateway is not None and gateway.thread is not None:
             gateway.cancel()
@@ -6983,6 +6996,13 @@ def main():
 
     win = ApolloWindow()
     win.show()
+    restarted_commit = os.environ.pop(NOTICE_ENV, "")
+    if COMMIT.fullmatch(restarted_commit) and restarted_commit == win._running_git_commit:
+        def show_update_notice():
+            QMessageBox.information(win, "Apollo update complete",
+                "Apollo has been updated and restarted successfully.\n"
+                f"Installed Git commit: {restarted_commit[:12]}")
+        QTimer.singleShot(500, show_update_notice)
     # Wait for first paint/window-manager decorations before centering. The
     # queued save during initialization cannot preserve an off-screen position.
     QTimer.singleShot(0, win.center_on_startup)

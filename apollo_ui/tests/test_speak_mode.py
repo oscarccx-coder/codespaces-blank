@@ -143,6 +143,49 @@ class SpeakWidgetTests(unittest.TestCase):
         app.processEvents()
         self.assertFalse(panel.canvas.timer.isActive())
 
+    def test_speak_model_controls_share_chat_and_gateway_without_sending(self):
+        from PySide6.QtWidgets import QApplication, QComboBox, QWidget
+        from PySide6.QtCore import Signal
+        from apollo_speak_models import SpeakModelControls
+        from apollo_gateway_page import GatewayPage
+        app = QApplication.instance() or QApplication([])
+        class Workspace(QWidget):
+            models_changed = Signal()
+            def __init__(self):
+                super().__init__()
+                self.models = QComboBox(self)
+                self.models.setEditable(True)
+                self.models.addItems(["local-a", "local-b"])
+                self.busy = self.io_busy = False
+                self.refresh_models = Mock()
+        with TemporaryDirectory() as root:
+            workspace = Workspace()
+            gateway = GatewayPage(root, lambda: {})
+            gateway.available = {"worker-a", "worker-b"}
+            gateway.model.addItems(sorted(gateway.available))
+            gateway.no_billing.setChecked(True)
+            opener = Mock()
+            controls = SpeakModelControls(workspace, gateway, opener)
+            controls.chat_model.setCurrentText("local-b")
+            self.assertEqual(workspace.models.currentText(), "local-b")
+            workspace.models.setCurrentText("local-a")
+            self.assertEqual(controls.chat_model.currentText(), "local-a")
+            controls.specialist.setCurrentText("worker-b")
+            self.assertEqual(gateway.model.currentText(), "worker-b")
+            self.assertFalse(gateway.no_billing.isChecked())
+            self.assertEqual(workspace.models.currentText(), "local-a")
+            controls.open_gateway.click()
+            opener.assert_called_once()
+            controls.refresh.click()
+            workspace.refresh_models.assert_called_once()
+            gateway.invalidate()
+            self.assertFalse(controls.specialist.isEnabled())
+            self.assertEqual(controls.specialist.count(), 0)
+            self.assertIsNone(gateway.thread)
+            controls.close()
+            workspace.close()
+            gateway.close()
+
 
 if __name__ == "__main__":
     unittest.main()

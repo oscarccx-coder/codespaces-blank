@@ -105,6 +105,8 @@ class ScopedChatManager:
 
 
 class ChatWorkspace(QWidget):
+    models_changed = Signal()
+
     def __init__(self, owner, base_dir):
         super().__init__()
         # Chat should occupy the viewport rather than request the transcript's
@@ -492,6 +494,7 @@ class ChatWorkspace(QWidget):
         selected = self.models.currentText()
         self.models.blockSignals(True); self.models.clear(); self.models.addItems(models)
         self.models.setCurrentText(selected); self.models.blockSignals(False)
+        self.models_changed.emit()
         self.status.setText(f"{len(models)} installed model(s). No downloads started.")
 
     def attach_files(self, checked=False, project_id=None):

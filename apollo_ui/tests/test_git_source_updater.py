@@ -61,6 +61,20 @@ class SourceUpdateTests(unittest.TestCase):
         self.assertEqual(private.read_bytes(), b"PRIVATE DATA - DO NOT DISCARD")
         self.assertEqual((self.install / "apollo_ui/module.py").read_text(), "version = 2\n")
 
+    def test_empty_upstream_commit_still_advances_head(self):
+        before = self.git(self.install, "rev-parse", "HEAD").stdout.strip()
+        self.git(self.author, "-c", "user.name=Apollo Tests", "-c", "user.email=test@example.invalid",
+                 "commit", "--allow-empty", "-m", "metadata update")
+        self.git(self.author, "push", "origin", "main")
+        code, trace = self.update(remote=True)
+        self.assertEqual(code, 0, trace)
+        self.assertIn("[AVAILABLE]", trace)
+        code, trace = self.update()
+        after = self.git(self.install, "rev-parse", "HEAD").stdout.strip()
+        self.assertEqual(code, 0, trace)
+        self.assertNotEqual(before, after)
+        self.assertIn("[INSTALLED HEAD] " + after, trace)
+
     def test_read_only_check(self):
         self.remote_edit("apollo_ui/module.py", "version = 2\n")
         code, trace = self.update(check=True)
