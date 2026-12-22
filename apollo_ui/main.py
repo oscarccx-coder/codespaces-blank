@@ -49,6 +49,7 @@ from apollo_startup import StartupOverlay, startup_preferences, intro_enabled
 from apollo_ui_layout import scroll_page, wrap_long_labels
 from apollo_desktop_dock import DesktopDockHost
 from apollo_desktop_windows import DesktopWindowManager, WINDOW_STYLE
+from apollo_file_explorer import ExplorerTabs, FileExplorerPage
 from apollo_desktop import DesktopPage, DesktopTaskbar, DESKTOP_STYLE, normalize_taskbar_edge
 from apollo_ui_probe import UiProbe
 from apollo_chat_voice import ChatWakeController
@@ -257,6 +258,48 @@ QListWidget::item {
 QListWidget::item:selected, QTreeWidget::item:selected, QTableWidget::item:selected {
     background: #16675e;
     color: #f4fffc;
+}
+QTreeView#apolloExplorerFiles, QTreeWidget#apolloExplorerSidebar, QTreeWidget#apolloExplorerDrives {
+    background: #07191a;
+    alternate-background-color: #0a2223;
+    color: #d9f5ef;
+    selection-background-color: #16675e;
+    selection-color: #f4fffc;
+    border: 1px solid #135a53;
+    border-radius: 6px;
+}
+QTreeView#apolloExplorerFiles::item, QTreeWidget#apolloExplorerSidebar::item, QTreeWidget#apolloExplorerDrives::item {
+    min-height: 27px;
+    padding: 3px;
+}
+QTreeView#apolloExplorerFiles::item:selected, QTreeWidget#apolloExplorerSidebar::item:selected, QTreeWidget#apolloExplorerDrives::item:selected {
+    background: #16675e;
+    color: #f4fffc;
+}
+QTreeView#apolloExplorerFiles::item:hover, QTreeWidget#apolloExplorerSidebar::item:hover, QTreeWidget#apolloExplorerDrives::item:hover {
+    background: #0b282a;
+}
+QTreeView#apolloExplorerFiles QHeaderView::section, QTreeWidget#apolloExplorerDrives QHeaderView::section {
+    background: #0b2425;
+    color: #d9f5ef;
+    border: none;
+    border-right: 1px solid #135a53;
+    padding: 7px;
+}
+QPushButton#apolloExplorerNav {
+    padding: 6px;
+    font-size: 16px;
+}
+QToolButton#apolloExplorerMore {
+    background: #0b2425;
+    border: 1px solid #17675d;
+    border-radius: 8px;
+    padding: 10px 12px;
+    color: #dffbf5;
+}
+QToolButton#apolloExplorerMore:hover {
+    background: #0d3432;
+    border-color: #2edbc2;
 }
 QToolTip {
     background: #0e292b;
@@ -661,6 +704,7 @@ class ApolloWindow(QMainWindow):
         self.web_last_result = None
 
         self.dynamic_module_pages = {}
+        self.file_window_serial = 0
         self.dynamic_sidebar_buttons = {}
         self.dynamic_app_buttons = {}
         self.current_app_module_id = None
@@ -964,6 +1008,8 @@ class ApolloWindow(QMainWindow):
                       (page == "Apps" or state.get("settings_tab") == 2))
         if legacy_app:
             page = "module::" + str(app_id)
+        if isinstance(page, str) and page.startswith("file_window_"):
+            page = "module::file_manager"
         if isinstance(page, str) and page.startswith("module::"):
             self.switch_page("Apps")
             module_id = page.split("::", 1)[1]
@@ -1296,9 +1342,18 @@ class ApolloWindow(QMainWindow):
         self.desktop_taskbar.select(name, title)
 
     def _close_desktop_view(self, key):
+        page = self.pages.get(key)
+        if isinstance(page, ExplorerTabs) and page.busy:
+            self.statusBar().showMessage("Wait for the file operation to finish before closing Files.", 6000)
+            return
         # Return the exact existing page to the cache rather than destroying it.
         self.desktop_windows.close(key)
         self.desktop_taskbar.forget(key)
+        if key.startswith("file_window_") and page is not None:
+            self.pages.pop(key, None)
+            self.sidebar_default_labels.pop(key, None)
+            self.stack.removeWidget(page)
+            page.deleteLater()
         self._queue_ui_state_save()
 
     def _desktop_window_focused(self, name):
@@ -3395,6 +3450,29 @@ class ApolloWindow(QMainWindow):
             self.stack.addWidget(page)
         self.switch_page(page_key)
 
+    def open_file_explorer_window(self, path=None, *, classic=False):
+        """Independent local browser instances; never create a new AI module."""
+        record = self.module_manager.get_module("file_manager")
+        if not record or not record.get("enabled") or record.get("instance") is None:
+            QMessageBox.information(self, "Apollo Files", "The File Manager module is disabled.")
+            return
+        instance = record["instance"]
+        context = {"apollo_window": self, "module_manager": self.module_manager,
+                   "base_dir": str(BASE_DIR), "initial_path": path}
+        try:
+            page = (self._wrap_module_ui_for_host(instance.build_classic_ui(ui_context=context))
+                    if classic else instance.build_ui(ui_context=context))
+        except Exception as exc:
+            QMessageBox.warning(self, "Apollo Files", str(exc))
+            return
+        self.file_window_serial += 1
+        key = f"file_window_{self.file_window_serial}"
+        self.pages[key] = page
+        self.sidebar_default_labels[key] = ("Apollo Workspace Tools" if classic
+                                             else f"Files · {self.file_window_serial + 1}")
+        self.stack.addWidget(page)
+        self.switch_page(key)
+
     @Slot()
     def send_chat(self):
         if hasattr(self, "chat_workspace"):
@@ -4421,6 +4499,9 @@ class ApolloWindow(QMainWindow):
         self.dynamic_sidebar_buttons = {}
 
     def _remove_dynamic_module_pages(self):
+        for key in list(self.pages):
+            if key.startswith("file_window_"):
+                self._close_desktop_view(key)
         for module_id, page in list(self.dynamic_module_pages.items()):
             key = f"module::{module_id}"
             self.desktop_windows.close(key)
@@ -4515,7 +4596,7 @@ class ApolloWindow(QMainWindow):
                     "base_dir": str(BASE_DIR),
                 },
             )
-            return self._wrap_module_ui_for_host(page)
+            return page if isinstance(page, ExplorerTabs) else self._wrap_module_ui_for_host(page)
         except TypeError:
             page = instance.build_ui()
             return self._wrap_module_ui_for_host(page)
@@ -4534,7 +4615,7 @@ class ApolloWindow(QMainWindow):
     def close_current_app(self, save_state=True):
         """Close the current view, not the underlying module or its work."""
         key = self._current_page_key()
-        if key.startswith("module::"):
+        if key.startswith(("module::", "file_window_")):
             self._close_desktop_view(key)
         if save_state:
             self._queue_ui_state_save()
@@ -4542,8 +4623,11 @@ class ApolloWindow(QMainWindow):
     def rebuild_module_ui(self):
         if not hasattr(self, "stack"):
             return
+        if any(isinstance(page, ExplorerTabs) and page.busy for page in self.pages.values()):
+            self.statusBar().showMessage("Wait for file operations before refreshing applications.", 6000)
+            return
         previous_page = self._current_page_key()
-        if previous_page.startswith("module::"):
+        if previous_page.startswith(("module::", "file_window_")):
             self.switch_page("Apps")
         self._remove_dynamic_sidebar_buttons()
         self._remove_dynamic_module_pages()
@@ -6853,6 +6937,10 @@ class ApolloWindow(QMainWindow):
         self.hub_learning.setText(f"{learned} learned items")
 
     def closeEvent(self, event):
+        if any(isinstance(page, ExplorerTabs) and page.busy for page in getattr(self, "pages", {}).values()):
+            self.statusBar().showMessage("Wait for file operations to finish before exiting.", 6000)
+            event.ignore()
+            return
         if getattr(self, "_git_update_running", False):
             self.statusBar().showMessage("Apollo is updating — wait for the Git operation to finish.", 6000)
             event.ignore()

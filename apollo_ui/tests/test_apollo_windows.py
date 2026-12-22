@@ -157,7 +157,7 @@ class WindowTests(unittest.TestCase):
                 ast.parse((Path(__file__).resolve().parents[1]/"main.py").read_text(encoding="utf-8")).body
                 if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="APP_STYLE" for t in n.targets))
             stack.setStyleSheet(full_style+DESKTOP_STYLE+WINDOW_STYLE)
-            body=file_manager.build_ui()
+            body=file_manager.build_classic_ui()
             page=scroll_page(body)
             stack.addWidget(page)
             window=manager.open("module::file_manager",page,"File Manager")

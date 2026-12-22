@@ -557,6 +557,16 @@ class Module:
         return "OS-backed dual-pane File Manager contracts passed"
 
     def build_ui(self, parent=None, ui_context=None):
+        # Local desktop controls are deliberately separate from AI tool roots.
+        from apollo_file_explorer import ExplorerTabs
+        context = ui_context or {}
+        host = context.get("apollo_window")
+        open_window = getattr(host, "open_file_explorer_window", None)
+        return ExplorerTabs(self.base, parent, open_window=open_window,
+                            open_classic=(lambda: open_window(classic=True)) if open_window else None,
+                            initial_path=context.get("initial_path"))
+
+    def build_classic_ui(self, parent=None, ui_context=None):
         from PySide6.QtCore import Qt, QMimeData, QUrl, QSize
         from PySide6.QtGui import QDrag
         from PySide6.QtWidgets import (
