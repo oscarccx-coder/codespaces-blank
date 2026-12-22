@@ -86,10 +86,10 @@ def changed_worktree_paths(root: Path) -> list[str]:
     return [path for path in paths if not _generated_bytecode(path)]
 
 
-def incoming_paths(root: Path) -> list[str]:
+def incoming_paths(root: Path, target: str = "FETCH_HEAD") -> list[str]:
     # --no-renames includes both old and new names in renames, avoiding
     # accidentally authorising a rename of private data.
-    data = git(root, "diff", "--name-only", "--no-renames", "-z", "HEAD", "FETCH_HEAD")
+    data = git(root, "diff", "--name-only", "--no-renames", "-z", "HEAD", target)
     return [part for part in data.decode("utf-8", errors="surrogateescape").split("\0") if part]
 
 
@@ -152,14 +152,14 @@ def run_update(root: Path, *, check_only: bool = False, check_remote: bool = Fal
         emit(f"[HEAD] {before}")
         emit("[UPDATE] Fetching origin/main...")
         git(root, "fetch", "--progress", "origin", "main", timeout=360)
-        ancestor = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD"],
+        target = git(root, "rev-parse", "FETCH_HEAD").decode().strip()
+        ancestor = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", before, target],
                                   capture_output=True, check=False)
         if ancestor.returncode != 0:
             raise RuntimeError("origin/main is not a fast-forward of local main. History was not overwritten.")
-        target = git(root, "rev-parse", "FETCH_HEAD").decode().strip()
         emit(f"[TARGET] {target}")
         needs_update = before != target
-        changed = incoming_paths(root)
+        changed = incoming_paths(root, target)
         unsafe = [path for path in changed if protected(path)]
         if unsafe:
             emit(f"[STOPPED] Incoming update modifies {len(unsafe)} private runtime path(s). No files merged.")
@@ -185,7 +185,11 @@ def run_update(root: Path, *, check_only: bool = False, check_remote: bool = Fal
         try:
             if needs_update:
                 emit(f"[UPDATE] Fast-forwarding {len(changed)} code path(s)...")
-                git(root, "merge", "--ff-only", "FETCH_HEAD", timeout=360)
+                # Another Git fetch can replace FETCH_HEAD while the backup is
+                # being written. Merge only the exact inspected commit.
+                if git(root, "rev-parse", "HEAD").decode().strip() != before:
+                    raise RuntimeError("Local HEAD changed during backup; please recheck the update.")
+                git(root, "merge", "--ff-only", target, timeout=360)
                 after = git(root, "rev-parse", "HEAD").decode().strip()
                 if after != target or before == after:
                     raise RuntimeError("Git reported success but HEAD does not match fetched origin/main.")

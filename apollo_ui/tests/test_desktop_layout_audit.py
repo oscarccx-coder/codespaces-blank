@@ -193,9 +193,9 @@ class DesktopLayoutTests(unittest.TestCase):
                                 # Let the core's finite entry animation finish.
                                 QTest.qWait(550)
                             visit_tabs(page, f"{key} {width}x{height}")
-                            if key == "Chat" and width == 1366:
+                            if key in {"Chat", "Speak"} and width == 1366:
                                 self.assertEqual(page.verticalScrollBar().maximum(), 0,
-                                                 "Chat reply composer should fit at normal laptop resolution")
+                                                 f"{key} composer should fit at normal laptop resolution")
                         self.assertEqual((win.width(), win.height()), (width, height))
 
                     # Build every installed UI-capable module in the actual host,
