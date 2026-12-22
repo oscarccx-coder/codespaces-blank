@@ -52,6 +52,7 @@ class ThemeTests(unittest.TestCase):
 try:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication, QWidget, QLabel
+    from PySide6.QtTest import QTest
     from apollo_theme_ui import ThemeController, AppearancePage
     from apollo_home_core import ApolloCoreCanvas
     QT_AVAILABLE = True
@@ -83,7 +84,12 @@ class QtThemeTests(unittest.TestCase):
         # Local styles generated later must be themed and stay reversible.
         new_style = "color:#8be6d4;"
         label.setStyleSheet(new_style)
-        self.app.processEvents()
+        # Restyling happens on a queued Qt polish event. Pump the actual event
+        # loop rather than assuming one processEvents call drains every timer.
+        for _ in range(20):
+            if label.styleSheet() == blue.stylesheet(new_style):
+                break
+            QTest.qWait(25)
         self.assertEqual(label.styleSheet(), blue.stylesheet(new_style))
         controller.refresh(Theme("#b082ff"))
         controller.refresh(Theme())

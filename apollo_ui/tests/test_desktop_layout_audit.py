@@ -223,6 +223,11 @@ class DesktopLayoutTests(unittest.TestCase):
                 finally:
                     if win is not None:
                         win.close()
+                        # The application-wide theme filter belongs to this fixture;
+                        # release it before other tests create independent windows.
+                        app.removeEventFilter(win.theme_controller)
+                        win.theme_controller._timer.stop()
+                        win.deleteLater()
                         app.processEvents()
                     QThreadPool.globalInstance().waitForDone(5000)
 

@@ -209,7 +209,8 @@ class Module:
         refresh_btn = QPushButton("Refresh")
         left_layout.addWidget(new_project)
         left_layout.addWidget(refresh_btn)
-        left.setMinimumWidth(190)
+        # Respect the actual layout minimum after the platform fonts are applied.
+        left.setMinimumWidth(0)
         split.addWidget(left)
 
         right = QWidget()
