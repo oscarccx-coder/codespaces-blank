@@ -1,3 +1,10 @@
+## 2026-12-22 — Themed Apollo startup sequence
+
+- Apollo opens with a four-second native CPU-painted animation. The rings gently power up, the APOLLO letters appear one by one on the rotating orbit, settle in front of a signal trace, and dissolve into the existing live core on Desktop, Speak or Chat. Other restored applications are preserved without changing page.
+- Startup respects the selected accent, text, core backlight and waveform colours. Settings > Appearance offers independent animation/sound preferences and a preview button. Preferences persist locally. Reduce motion skips the sequence; Escape or a click skips it immediately.
+- The soft optional electronic chime is original and locally synthesised; no sound downloads, new model, voice worker, or microphone. Voice mute, active speech/chat/capture, or unavailable audio suppress sound. Update and first-run notices wait for the intro to complete or be skipped.
+- Tests cover the theme channels, animation phases, transparent handoff to the existing UI, skip and shutdown, quiet bounded WAV generation, preference controls and mute/reduced-motion behavior. Offscreen Qt desktop and startup tests passed at normal and 125% scale; Windows audio and full device startup require verification.
+
 ## 2026-12-22 — Borderless desktop, auto-hide taskbar and personal widgets
 
 - The desktop is now a full-bleed live core wallpaper with independent draggable shortcuts; the heading, search and application details are shown only in the application catalogue. Right-click the desktop for All applications, Desktop widgets, and Reset shortcut layout; right-click shortcuts to open or remove them.
