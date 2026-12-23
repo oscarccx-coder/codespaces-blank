@@ -15,6 +15,8 @@ import time
 from urllib.parse import urlsplit
 
 from ollama_client import OllamaClient
+from apollo_cognitive_core import current_core, CognitiveDenied
+from contextlib import nullcontext
 
 
 class GatewayError(RuntimeError):
@@ -386,7 +388,7 @@ class IntelligenceGateway:
         return self.local.chat_once([{"role": "user", "content": job.text}])
 
     def _candidates(self, job):
-        if (self.mode == Mode.LOCAL or not job.permitted()
+        if (os.environ.get("APOLLO_SAFE_MODE") == "1" or self.mode == Mode.LOCAL or not job.permitted()
                 or (self.mode in (Mode.HYBRID, Mode.AUTO) and not job.complex)):
             return []
         return sorted((r for r in self.routes if r.eligible(job.category, len(job.text))),
@@ -395,6 +397,19 @@ class IntelligenceGateway:
     def _external(self, route, job):
         if self.stopped.is_set():
             raise GatewayError("Cancelled.")
+        if os.environ.get("APOLLO_SAFE_MODE") == "1" or self.mode == Mode.LOCAL or not job.permitted():
+            raise GatewayError("External inference requires an approved public job outside safe mode.")
+        broker = current_core()
+        context = broker.request(provider=route.provider, model=route.model, endpoint=route.url,
+                                 source="gateway-" + job.category, external=True,
+                                 public_approved=job.permitted(), cancelled=self.stopped.is_set) if broker else nullcontext()
+        try:
+            with context as receipt:
+                return self._external_transport(route, job, receipt)
+        except CognitiveDenied as exc:
+            raise GatewayError(str(exc)) from None
+
+    def _external_transport(self, route, job, receipt=None):
         validate_url(route.url)
         start = time.monotonic()
         attempt = self.ledger.reserve(route, job.category)
@@ -410,6 +425,8 @@ class IntelligenceGateway:
                 raise GatewayError("Specialist returned unsupported content or a tool request.")
             tokens = raw.get("usage", {}).get("total_tokens")
             tokens = tokens if type(tokens) is int and tokens >= 0 else None
+            if receipt is not None:
+                receipt.metrics(actual_model=raw.get("model"), total_tokens=tokens)
             ok = True
             return {"message": {"role": "assistant", "content": message["content"]},
                     "done": True, "external_untrusted": True, "requested_model": route.model}

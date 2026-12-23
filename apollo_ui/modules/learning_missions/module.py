@@ -42,6 +42,7 @@ class Module:
                               min(int(config.get("num_ctx", 8192)), 8192),
                               config.get("num_batch", 256), config.get("keep_alive", "5m"))
         client.strict_model = True
+        client.inference_source = "learning-practice"
         # One shared deadline covers study, recall and application problems.
         timeout = threading.Timer(120, client.cancel_generation)
         timeout.daemon = True

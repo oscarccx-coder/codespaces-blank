@@ -7,6 +7,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from apollo_storage import StorageLayout
+from apollo_cognitive_core import CognitiveCore, inference_scope, owner_only, protected_state_key, uninstall_process_core
 
 
 def _now():
@@ -44,6 +45,7 @@ class ApolloRuntime:
         self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self._init_db()
+        self.cognition = CognitiveCore(self.base_dir)
         self._startup_marker = self.storage_layout.state / "apollo_running.flag"
         self.previous_unclean_shutdown = self._startup_marker.exists()
         self._startup_marker.write_text(_now(), encoding="utf-8")
@@ -120,6 +122,8 @@ class ApolloRuntime:
     def risk_for(self, capability):
         cap = str(capability or "").lower()
         action = cap.split("__", 1)[-1]
+        if owner_only(cap):
+            return "high"
         if any(word in action for word in self.HIGH_RISK_WORDS):
             return "high"
         if any(word in action for word in self.MEDIUM_WORDS):
@@ -128,6 +132,8 @@ class ApolloRuntime:
 
     def get_permission(self, capability):
         capability = str(capability)
+        if owner_only(capability):
+            return "deny"
         with self._lock:
             row = self.conn.execute(
                 "SELECT decision FROM permissions WHERE capability=?", (capability,)
@@ -140,6 +146,8 @@ class ApolloRuntime:
         decision = str(decision or "").lower().strip()
         if decision not in {"allow", "deny"}:
             raise ValueError("decision must be allow or deny")
+        if decision == "allow" and owner_only(capability):
+            raise PermissionError("This operation is owner-only and cannot be delegated through the action bus.")
         with self._lock:
             self.conn.execute(
                 "INSERT INTO permissions(capability, decision, updated_at) VALUES(?,?,?) "
@@ -178,6 +186,8 @@ class ApolloRuntime:
             "generated_at": _now(),
             "count": len(self.capability_records(manager)),
             "capabilities": self.capability_records(manager),
+            "cognitive_core": {"version": "2.1a", "inference_receipts": "metadata_only",
+                               "owner_only_action_bus": True},
         }
         temp = target.with_suffix(".json.tmp")
         temp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
@@ -189,7 +199,8 @@ class ApolloRuntime:
         arguments = arguments or {}
         decision = self.get_permission(capability)
         risk = self.risk_for(capability)
-        if decision != "allow":
+        protected_write = capability in {"core_services__blackboard_set", "orchestrator__set_shared_state"} and (not isinstance(arguments, dict) or protected_state_key(arguments.get("key", "")))
+        if decision != "allow" or protected_write:
             self.publish("action.denied", actor, {"capability": capability, "risk": risk})
             raise PermissionError(
                 f"Capability '{capability}' is blocked by Apollo's permission gate. "
@@ -207,7 +218,8 @@ class ApolloRuntime:
             self._active_capabilities[task_id] = capability
         self.publish("action.started", actor, {"task_id": task_id, "capability": capability})
         try:
-            result = manager._execute_tool_direct(capability, arguments)
+            with inference_scope(capability):
+                result = manager._execute_tool_direct(capability, arguments)
             status = "success"
             detail = json.dumps(result, ensure_ascii=False, default=str)[:8000]
             self.publish("action.completed", actor, {"task_id": task_id, "capability": capability})
@@ -252,6 +264,8 @@ class ApolloRuntime:
         return [dict(row) for row in rows]
 
     def blackboard_set(self, key, value, source="apollo"):
+        if protected_state_key(key) and source != "runtime":
+            raise PermissionError("This shared-state namespace is reserved for the trusted runtime.")
         with self._lock:
             self.conn.execute(
                 "INSERT INTO blackboard(key,value_json,updated_at,source) VALUES(?,?,?,?) "
@@ -335,7 +349,9 @@ class ApolloRuntime:
         changed = 0
         for item in self.capability_records():
             cap, risk = item["capability"], item["risk"]
-            if profile == "safe":
+            if owner_only(cap):
+                decision = "deny"
+            elif profile == "safe":
                 decision = "allow" if risk == "low" else "deny"
             elif profile == "normal":
                 decision = "deny" if risk == "high" else "allow"
@@ -409,6 +425,7 @@ class ApolloRuntime:
             "recent_tasks": self.task_history(20),
             "recent_events": self.recent_events(20),
             "shared_state_keys": sorted(self.blackboard_all().keys())[:100],
+            "cognitive_inference": self.cognition.summary(),
         }
 
     def create_snapshot(self, name="manual"):
@@ -480,6 +497,7 @@ class ApolloRuntime:
         return [dict(r) for r in rows]
 
     def mark_clean_shutdown(self):
+        uninstall_process_core(self.cognition)
         try:
             if self._startup_marker.exists():
                 self._startup_marker.unlink()
