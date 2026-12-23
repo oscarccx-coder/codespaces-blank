@@ -22,6 +22,7 @@ MODULE_GROUPS = {
     "growth_lab": "Coding",
     "reasoning_director": "Memory & Learning",
     "learning_missions": "Memory & Learning",
+    "neuromap": "Memory & Learning",
     "suggestion_center": "Everyday",
     "workflow_intelligence": "Memory & Learning",
     "mission_control": "Coding",
