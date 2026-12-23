@@ -318,6 +318,9 @@ def build_chat_context(store, chat_id, question, personality="", memory_packet=N
         warnings.append("The request exceeded the context budget and was shortened.")
     history = []
     for message in reversed(prior[-40:]):
+        if message.get("metadata", {}).get("external_untrusted"):
+            warnings.append("Untrusted Gateway responses were omitted from local model context.")
+            continue
         content = message["content"]
         if len(content) > room:
             warnings.append("Older conversation messages were omitted to fit the model context.")
