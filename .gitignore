@@ -17,6 +17,8 @@ venv/
 # Secrets/environment
 .env
 *.env
+# Local API configuration may contain credentials. Never commit it.
+/apollo_ui/api.txt
 
 # Large AI/model files
 *.gguf
