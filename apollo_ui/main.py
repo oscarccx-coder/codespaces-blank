@@ -1212,6 +1212,7 @@ class ApolloWindow(QMainWindow):
         self.pages["Hub"] = scroll_page(self._build_hub())
         self.pages["Chat"] = scroll_page(self._build_chat())
         self.pages["Gateway"] = GatewayPage(BASE_DIR, APOLLO_CONFIG.load)
+        self.chat_workspace.bind_gateway(self.pages["Gateway"], lambda: self.switch_page("Gateway"))
         self.pages["Speak"] = scroll_page(self._build_speak())
         self.pages["Medical"] = scroll_page(self._build_medical())
         self.pages["Train"] = scroll_page(self._build_train())
@@ -1533,8 +1534,14 @@ class ApolloWindow(QMainWindow):
         previous = self._current_page_key()
         if name == "Chat" and hasattr(self, "chat_workspace"):
             self.chat_workspace._entry_source = self.home_core.canvas if previous == "Speak" else None
-        if name == "Speak" and previous == "Chat" and hasattr(self, "chat_workspace"):
-            self.home_core.canvas.copy_motion_from(self.chat_workspace.core_header.canvas)
+        speak_canvas = getattr(getattr(self, "home_core", None), "canvas", None)
+        desktop_canvas = getattr(getattr(self, "desktop_page", None), "wallpaper", None)
+        entering_speak = name == "Speak" and previous != "Speak"
+        if speak_canvas is not None and desktop_canvas is not None:
+            if entering_speak:
+                speak_canvas.prepare_handoff_from(desktop_canvas)
+            elif previous == "Speak" and name != "Speak":
+                desktop_canvas.copy_motion_from(speak_canvas)
         self._desktop_switching = True
         try:
             if name == "Speak":
@@ -1554,6 +1561,8 @@ class ApolloWindow(QMainWindow):
             self._desktop_switching = False
         self._set_foreground_page(name)
         self._apply_desktop_fullscreen(name, previous)
+        if entering_speak and speak_canvas is not None:
+            speak_canvas.start_handoff()
 
     def top_search_send(self):
         text = self.search.text().strip()
@@ -1972,7 +1981,8 @@ class ApolloWindow(QMainWindow):
                                            chat_core.wake_status.text(), chat_core.wake.isEnabled())
             self.home_core.message_status.setText(str(workspace.status.text())[:180])
         model = getattr(getattr(workspace, "turn_client", None), "model", None) if self.chat_busy else None
-        selected = workspace.models.currentText().strip() if workspace is not None else ""
+        selected = (workspace.selected_inference_model() if hasattr(workspace, "selected_inference_model")
+                    else workspace.models.currentText().strip()) if workspace is not None else ""
         self.home_core.model.setText(str(model or selected or self.client.model)[:48])
 
     def toggle_hub_edit_mode(self, force=None):
@@ -6736,9 +6746,9 @@ class ApolloWindow(QMainWindow):
             self.hub_model.setText(
                 f"Model: {model_text}"
             )
-            self.chat_model.setText(
-                f"Model: {model_text}"
-            )
+            if (not hasattr(self, "chat_workspace")
+                    or self.chat_workspace.backend.currentData() != "gateway"):
+                self.chat_model.setText(f"Model: {model_text}")
             self.sys_model.setText(
                 f"Model: {model_text}"
             )
@@ -6755,7 +6765,9 @@ class ApolloWindow(QMainWindow):
             self.online_dot.setStyleSheet("color:#ff6969;")
             self.online_text.setText("Ollama Offline")
             self.hub_model.setText("Model: unavailable")
-            self.chat_model.setText("Model: unavailable")
+            if (not hasattr(self, "chat_workspace")
+                    or self.chat_workspace.backend.currentData() != "gateway"):
+                self.chat_model.setText("Model: unavailable")
             self.sys_model.setText("Model: unavailable")
             self.sys_ollama.setText("Ollama: offline")
 
