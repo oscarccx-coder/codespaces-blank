@@ -31,6 +31,8 @@ class SpeakModelControls(QWidget):
         self.open_gateway = QPushButton("Gateway")
         self.open_gateway.setToolTip("Open Gateway connection, provider review and isolated specialist jobs.")
         self.open_gateway.clicked.connect(open_gateway)
+        self.route_status = QLabel()
+        self.route_status.setWordWrap(True)
         for widget in (self.chat_model, self.specialist):
             # Very long provider IDs must not force the Speak page wider.
             widget.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -43,6 +45,7 @@ class SpeakModelControls(QWidget):
         layout.addWidget(QLabel("Gateway model"), 2, 0)
         layout.addWidget(self.specialist, 2, 1)
         layout.addWidget(self.open_gateway, 2, 2)
+        layout.addWidget(self.route_status, 3, 0, 1, 3)
         self.chat_model.currentTextChanged.connect(self._select_chat)
         self.specialist.currentTextChanged.connect(self._select_specialist)
         workspace.models.currentTextChanged.connect(self.sync_chat)
@@ -60,7 +63,7 @@ class SpeakModelControls(QWidget):
 
     def sync_backend(self):
         old = self.backend.blockSignals(True)
-        self.backend.setCurrentIndex(self.backend.findData(self.workspace.backend.currentData()))
+        self.backend.setCurrentIndex(self.backend.findData(self.workspace.effective_inference_backend()))
         self.backend.blockSignals(old)
         self.set_busy(self.workspace.busy or self.workspace.io_busy)
 
@@ -97,7 +100,10 @@ class SpeakModelControls(QWidget):
             self.gateway.model.setCurrentText(model)
 
     def set_busy(self, busy):
-        remote = self.workspace.backend.currentData() == "gateway"
+        remote = self.workspace.effective_inference_backend() == "gateway"
+        self.route_status.setVisible(remote)
+        if remote:
+            self.route_status.setText(self.workspace.inference_status())
         self.backend.setEnabled(not busy)
         self.chat_model.setEnabled(not busy and not remote)
         self.refresh.setEnabled(not busy and not remote)

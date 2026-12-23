@@ -6723,10 +6723,13 @@ class ApolloWindow(QMainWindow):
             self.online_text.setText("Status unavailable")
             return
         running, model, active_count = result
+        workspace = getattr(self, "chat_workspace", None)
+        gateway_selected = workspace is not None and workspace.effective_inference_backend() == "gateway"
+        gateway_model = workspace.selected_inference_model() if gateway_selected else ""
 
         if running:
             self.online_dot.setStyleSheet("color:#4cff9b;")
-            self.online_text.setText("Apollo Online")
+            self.online_text.setText("Gateway selected · Ollama online" if gateway_selected else "Apollo Online")
 
             configured_model = str(
                 self.config.get(
@@ -6743,11 +6746,8 @@ class ApolloWindow(QMainWindow):
             else:
                 model_text = model
 
-            self.hub_model.setText(
-                f"Model: {model_text}"
-            )
-            if (not hasattr(self, "chat_workspace")
-                    or self.chat_workspace.backend.currentData() != "gateway"):
+            self.hub_model.setText(gateway_model if gateway_selected else f"Model: {model_text}")
+            if not gateway_selected:
                 self.chat_model.setText(f"Model: {model_text}")
             self.sys_model.setText(
                 f"Model: {model_text}"
@@ -6755,7 +6755,7 @@ class ApolloWindow(QMainWindow):
             self.sys_ollama.setText("Ollama: online")
 
             status_items = [
-                "●  Configured model endpoint online",
+                "●  Gateway selected for Chat & Speak" if gateway_selected else "●  Configured model endpoint online",
                 "●  Memory synced locally",
                 "●  Approval-first design",
                 f"●  {active_count} modules active",
@@ -6763,10 +6763,9 @@ class ApolloWindow(QMainWindow):
             ]
         else:
             self.online_dot.setStyleSheet("color:#ff6969;")
-            self.online_text.setText("Ollama Offline")
-            self.hub_model.setText("Model: unavailable")
-            if (not hasattr(self, "chat_workspace")
-                    or self.chat_workspace.backend.currentData() != "gateway"):
+            self.online_text.setText("Gateway selected · Ollama offline" if gateway_selected else "Ollama Offline")
+            self.hub_model.setText(gateway_model if gateway_selected else "Model: unavailable")
+            if not gateway_selected:
                 self.chat_model.setText("Model: unavailable")
             self.sys_model.setText("Model: unavailable")
             self.sys_ollama.setText("Ollama: offline")
@@ -6775,7 +6774,7 @@ class ApolloWindow(QMainWindow):
                 "●  Ollama offline",
                 "●  Memory available locally",
                 f"●  {active_count} modules active",
-                "●  Start Ollama to chat",
+                "●  Chat & Speak use Gateway — check its connection and review" if gateway_selected else "●  Start Ollama to chat",
             ]
 
         status_key = (running, tuple(status_items))

@@ -1,5 +1,6 @@
 """Public-only Gateway routes: no real services, keys or inference calls."""
 import ast
+import json
 from dataclasses import replace
 import os
 from pathlib import Path
@@ -120,7 +121,7 @@ class GatewayChatTests(unittest.TestCase):
 
     def test_send_dispatches_before_local_context_and_rejection_keeps_draft(self):
         host = SimpleNamespace(busy=False, io_busy=False, composer=Mock(), backend=Mock(),
-                               _send_gateway_prompt=Mock())
+                               _send_gateway_prompt=Mock(), effective_inference_backend=lambda: "gateway")
         host.composer.text.return_value = self.job.text
         host.backend.currentData.return_value = "gateway"
         method("send")(host)
@@ -136,6 +137,19 @@ class GatewayChatTests(unittest.TestCase):
         host.composer.clear.assert_not_called()
         host._approve_gateway_prompt.assert_called_once_with(self.route, self.job.text)
 
+    def test_route_changed_during_approval_never_sends(self):
+        host = SimpleNamespace(pending_attachments=[], include_canvas=Mock(), gateway=Mock(),
+                               status=Mock(), _approve_gateway_prompt=Mock(return_value=True),
+                               composer=Mock())
+        host.include_canvas.isChecked.return_value = False
+        host.gateway.prepare_chat_route.side_effect = [
+            (self.route, Mode.CLOUD), (replace(self.route, model="other/model:free"), Mode.CLOUD)]
+        task = Mock()
+        method("_send_gateway_prompt", GatewayError=GatewayError, GatewayChatTask=task)(host, self.job.text)
+        task.assert_not_called()
+        host.composer.clear.assert_not_called()
+        self.assertIn("Nothing sent", host.status.setText.call_args.args[0])
+
     def test_real_chat_and_speak_share_backend_and_save_gateway_response(self):
         win = QMainWindow()
         win.config = {"model": "local-test"}
@@ -148,8 +162,17 @@ class GatewayChatTests(unittest.TestCase):
         win.setCentralWidget(workspace)
         with patch("apollo_gateway_page.credential_status", return_value="test"):
             page = GatewayPage(self.tmp.name, lambda: {})
+        page.mode.setCurrentText(Mode.CLOUD.value)
+        # Simulate an application restart: the saved online preference must
+        # bind as Gateway without the user separately changing Chat.
+        page.close()
+        with patch("apollo_gateway_page.credential_status", return_value="test"):
+            page = GatewayPage(self.tmp.name, lambda: {})
         workspace.bind_gateway(page, lambda: None)
         speak = SpeakModelControls(workspace, page, lambda: None)
+        self.assertEqual(workspace.backend.currentData(), "gateway")
+        self.assertEqual(speak.backend.currentData(), "gateway")
+        page.mode.setCurrentText(Mode.LOCAL.value)
         def close():
             win.thread_pool.waitForDone(5000)
             workspace.draft_timer.stop()
@@ -161,19 +184,32 @@ class GatewayChatTests(unittest.TestCase):
             speak.close()
         self.addCleanup(close)
         page.url.setText(self.route.url)
+        page.mode.setCurrentText(Mode.CLOUD.value)
+        workspace.composer.setText("hi")
+        with patch("apollo_chat_workspace.OllamaClient", side_effect=AssertionError("No Ollama")), \
+             patch("apollo_chat_workspace.GatewayChatTask", side_effect=AssertionError("Unreviewed Gateway")):
+            workspace.send()
+        self.assertEqual(workspace.composer.text(), "hi")
+        self.assertEqual(workspace.session_store.messages(workspace.chat_id), [])
+        self.assertIn("no Ollama fallback", workspace.status.text())
         page.discovery_url = self.route.url
         page.available = {self.route.model}
         page.model.addItem(self.route.model)
         page.models_changed.emit()
-        page.mode.setCurrentText(Mode.CLOUD.value)
         page.evidence.setText("Reviewed")
         page.quota.setValue(1)
         page.no_billing.setChecked(True)
-        speak.backend.setCurrentIndex(speak.backend.findData("gateway"))
+        # Reproduce the reported failure: choose Cloud Priority in Gateway,
+        # without touching the separate Chat or Speak selector.
         self.assertEqual(workspace.backend.currentData(), "gateway")
+        self.assertEqual(speak.backend.currentData(), "gateway")
+        self.assertEqual(workspace.effective_inference_backend(), "gateway")
         self.assertEqual(workspace.gateway_model.currentText(), self.route.model)
         workspace._approve_gateway_prompt = Mock(return_value=True)
         workspace.composer.setText(self.job.text)
+        old = workspace.backend.blockSignals(True)
+        workspace.backend.setCurrentIndex(workspace.backend.findData("local"))
+        workspace.backend.blockSignals(old)
         def task_factory(db, route, mode, job):
             return GatewayChatTask(db, route, mode, job,
                 gateway_factory=lambda local, ledger, routes, mode, fallback:
@@ -181,7 +217,12 @@ class GatewayChatTests(unittest.TestCase):
                         key_reader=lambda _: "test-key", transport=self.factory))
         win.show()
         self.app.processEvents()
-        with patch("apollo_chat_workspace.GatewayChatTask", side_effect=task_factory):
+        # Simulate Ollama being offline; direct online inference must never
+        # instantiate a local inference worker or load private context.
+        with patch("apollo_chat_workspace.GatewayChatTask", side_effect=task_factory), \
+             patch("apollo_chat_workspace.OllamaClient", side_effect=AssertionError("No Ollama")), \
+             patch("apollo_chat_workspace.ChatTask", side_effect=AssertionError("No local chat")), \
+             patch("apollo_chat_workspace.build_chat_context", side_effect=AssertionError("No local context")):
             workspace.send()
             for _ in range(40):
                 QTest.qWait(50)
@@ -196,8 +237,81 @@ class GatewayChatTests(unittest.TestCase):
         self.assertTrue(messages[-1]["metadata"]["external_untrusted"])
         self.transport.chat.assert_called_once_with(self.route.model, [{"role": "user", "content": self.job.text}])
         win.speak_apollo_reply.assert_called_once_with("Test answer")
+        workspace._gateway_mode_changed()
         workspace.backend.setCurrentIndex(workspace.backend.findData("local"))
         self.assertEqual(speak.backend.currentData(), "local")
+        self.assertEqual(page.mode.currentText(), Mode.LOCAL.value)
+        speak.backend.setCurrentIndex(speak.backend.findData("gateway"))
+        self.assertEqual(page.mode.currentText(), Mode.CLOUD.value)
+        self.assertEqual(workspace.backend.currentData(), "gateway")
+        for mode in (Mode.AUTO, Mode.HYBRID, Mode.DEEP, Mode.CLOUD):
+            page.mode.setCurrentText(mode.value)
+            self.assertEqual(workspace.backend.currentData(), "gateway")
+            self.assertEqual(speak.backend.currentData(), "gateway")
+            self.assertEqual(workspace.effective_inference_backend(), "gateway")
+        # Even if the combo somehow becomes stale, dispatch reads Gateway mode.
+        old = workspace.backend.blockSignals(True)
+        workspace.backend.setCurrentIndex(workspace.backend.findData("local"))
+        workspace.backend.blockSignals(old)
+        self.assertEqual(workspace.effective_inference_backend(), "gateway")
+
+    def test_online_mode_and_model_preference_restore_without_review_or_network(self):
+        with patch("apollo_gateway_page.credential_status", return_value="saved"):
+            page = GatewayPage(self.tmp.name, lambda: {})
+            self.addCleanup(page.close)
+            page.url.setText(self.route.url)
+            page.discovery_url = self.route.url
+            page.available = {self.route.model}
+            page.model.addItem(self.route.model)
+            page.mode.setCurrentText(Mode.CLOUD.value)
+            page.evidence.setText("Reviewed")
+            page.quota.setValue(1)
+            page.no_billing.setChecked(True)
+            self.assertEqual(page.chat_backend(), "gateway")
+            self.assertTrue(page.save_preferences())
+            saved = json.loads(page.settings.read_text())
+            self.assertEqual(saved["mode"], Mode.CLOUD.value)
+            self.assertEqual(saved["preferred_model"], self.route.model)
+            self.assertNotIn("no_billing", saved)
+            self.assertNotIn("quota", saved)
+            self.assertNotIn("key", saved)
+            restored = GatewayPage(self.tmp.name, lambda: {})
+            self.addCleanup(restored.close)
+            self.assertEqual(restored.chat_backend(), "gateway")
+            self.assertEqual(restored.mode.currentText(), Mode.CLOUD.value)
+            self.assertEqual(restored.preferred_model, self.route.model)
+            self.assertFalse(restored.available)
+            self.assertFalse(restored.no_billing.isChecked())
+            self.assertEqual(restored.quota.value(), 0)
+            with self.assertRaises(GatewayError):
+                restored.prepare_chat_route(self.job.text)
+            self.assertIn("No Ollama fallback", restored.route_status.text())
+            # Discovery reselects the saved model but never restores approval.
+            fake = Mock()
+            def discover_result(operation, call, finish):
+                finish([{"id": "aaa/test:free", "execution_status": "listed"},
+                        {"id": self.route.model, "execution_status": "ready"}])
+            with patch.object(restored, "_remote", return_value=fake), \
+                 patch.object(restored, "_launch", side_effect=discover_result):
+                restored.discover()
+            self.assertEqual(restored.model.currentText(), self.route.model)
+            self.assertFalse(restored.no_billing.isChecked())
+            with self.assertRaises(GatewayError):
+                restored.prepare_chat_route(self.job.text)
+
+    def test_legacy_preferences_default_local_without_online_grant(self):
+        with patch("apollo_gateway_page.credential_status", return_value="test"):
+            page = GatewayPage(self.tmp.name, lambda: {})
+            self.addCleanup(page.close)
+            page.settings.parent.mkdir(parents=True, exist_ok=True)
+            page.settings.write_text(json.dumps({"version": 1, "url": self.route.url, "fallback": True}))
+            restored = GatewayPage(self.tmp.name, lambda: {})
+            self.addCleanup(restored.close)
+            self.assertEqual(restored.chat_backend(), "local")
+            restored._use_chat()
+            self.assertEqual(restored.chat_backend(), "gateway")
+            self.assertIn("Setup required", restored.route_status.text())
+            self.assertFalse(restored.no_billing.isChecked())
 
     def test_external_answer_is_excluded_from_local_context(self):
         store = ChatStore(self.tmp.name, temporary=True)

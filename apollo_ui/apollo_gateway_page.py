@@ -53,6 +53,7 @@ class GatewayPage(QWidget):
     credentials_changed = Signal()
     chat_route_requested = Signal()
     inference_state_changed = Signal()
+    mode_changed = Signal(str)
 
     def __init__(self, base_dir, config_reader):
         super().__init__()
@@ -66,6 +67,8 @@ class GatewayPage(QWidget):
         self.ledger = None
         self.available = set()
         self.discovery_url = None
+        self.preferred_model = ""
+        self.preferred_model_url = ""
         root = QVBoxLayout(self)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -74,7 +77,9 @@ class GatewayPage(QWidget):
         scroll.setWidget(inner)
         root.addWidget(scroll)
         layout.addWidget(QLabel("Intelligence Gateway"))
-        note = QLabel("Choose a reviewed public-only specialist model for Chat, Speak or an isolated job. External inference sends only the individually approved prompt. Memories, attachments, tools and project context are never transmitted automatically. Free-only routes.")
+        note = QLabel("Choose Local Only for Ollama, or any online mode for the selected Gateway model in Chat & Speak. "
+                      "Online chat sends only individually approved public prompts, with no Ollama fallback. "
+                      "Memories, attachments, tools and project context stay local. Free-only routes.")
         note.setWordWrap(True)
         layout.addWidget(note)
         self.mode = QComboBox()
@@ -107,13 +112,13 @@ class GatewayPage(QWidget):
         self.cap.setValue(2)
         self.no_billing = QCheckBox("Free-only plan and quota reviewed")
         self.no_billing.setToolTip("Confirm this account, model and all upstream fallbacks are free-only, with no billing enabled.")
-        self.fallback = QCheckBox("Fall back to Ollama if the specialist fails")
+        self.fallback = QCheckBox("Isolated jobs only: fall back to Ollama if a specialist fails")
         self.fallback.setChecked(True)
         self.complex = QCheckBox("Complex task (eligible for Hybrid / Automatic)")
         layout.addWidget(QLabel("Provider"))
         layout.addWidget(self.provider)
         layout.addWidget(self.provider_links)
-        for title, widget in [("Mode",self.mode),("Endpoint",self.url),("Credential",self.key),
+        for title, widget in [("Mode (shared with Chat & Speak)",self.mode),("Endpoint",self.url),("Credential",self.key),
                               ("Discovered model (review before use)",self.model),("Reviewed task capability",self.category),
                               ("Free-tier evidence (not independently verified by Apollo)",self.evidence),
                               ("Reviewed remaining request allowance",self.quota),("Local attempts per 24h",self.cap)]:
@@ -123,8 +128,11 @@ class GatewayPage(QWidget):
                 layout.addWidget(self.key_status)
         for w in (self.no_billing, self.fallback, self.complex):
             layout.addWidget(w)
-        self.status = QLabel("Not connected. Local Only is the default.")
+        self.status = QLabel("Not connected.")
         self.status.setWordWrap(True)
+        self.route_status = QLabel()
+        self.route_status.setWordWrap(True)
+        layout.addWidget(self.route_status)
         layout.addWidget(self.status)
         self.buttons = []
         for title, fn in [("Save settings & API key",self.save_settings),
@@ -136,7 +144,7 @@ class GatewayPage(QWidget):
             layout.addWidget(b)
             self.buttons.append(b)
         use_chat = QPushButton("Use selected model in Chat & Speak")
-        use_chat.clicked.connect(lambda: self.chat_route_requested.emit())
+        use_chat.clicked.connect(self._use_chat)
         layout.addWidget(use_chat)
         self.buttons.append(use_chat)
         self.prompt = QPlainTextEdit()
@@ -161,8 +169,67 @@ class GatewayPage(QWidget):
         self.url.editingFinished.connect(self.refresh_key_status)
         self.credentials_changed.connect(self.refresh_key_status)
         self.refresh_key_status()
-        self.model.currentTextChanged.connect(lambda _: self.no_billing.setChecked(False))
+        self.mode.currentTextChanged.connect(self._mode_changed)
+        self.model.currentTextChanged.connect(self._model_changed)
         self.category.currentTextChanged.connect(lambda _: self.no_billing.setChecked(False))
+        self.evidence.textChanged.connect(self._review_changed)
+        self.no_billing.toggled.connect(self._review_changed)
+        self.quota.valueChanged.connect(self._review_changed)
+        self.cap.valueChanged.connect(self._review_changed)
+        self.inference_state_changed.connect(self._refresh_route_status)
+        self._refresh_route_status()
+
+    def chat_backend(self):
+        """Authoritative routing choice, independent of the mirrored UI controls."""
+        return "local" if self.mode.currentText() == Mode.LOCAL.value else "gateway"
+
+    def set_chat_backend(self, backend):
+        # Preserve the specific online mode if already selected. Selecting
+        # Gateway from Chat/Speak is itself an explicit online-mode choice.
+        if backend == "gateway" and self.chat_backend() == "local":
+            self.mode.setCurrentText(Mode.CLOUD.value)
+        elif backend == "local" and self.chat_backend() != "local":
+            self.mode.setCurrentText(Mode.LOCAL.value)
+
+    def _use_chat(self):
+        self.set_chat_backend("gateway")
+        self.chat_route_requested.emit()
+        self.status.setText("Gateway selected for Chat & Speak. " + self.chat_route_status())
+
+    def _mode_changed(self, mode):
+        self.save_preferences(announce=False)
+        self._refresh_route_status()
+        self.mode_changed.emit(mode)
+        self.inference_state_changed.emit()
+
+    def _model_changed(self, model):
+        self.no_billing.setChecked(False)
+        if model in self.available and self.discovery_url == self.url.text():
+            self.preferred_model, self.preferred_model_url = model, self.discovery_url
+            self.save_preferences(announce=False)
+        self._review_changed()
+
+    def _review_changed(self, *_):
+        self.inference_state_changed.emit()
+
+    def chat_route_status(self):
+        if self.chat_backend() == "local":
+            return "Chat & Speak: Local Only (Ollama)."
+        mode = self.mode.currentText()
+        if os.environ.get("APOLLO_SAFE_MODE") == "1":
+            return mode + " · External requests blocked by safe mode. No Ollama fallback."
+        if self.chat_in_progress:
+            return mode + " · Gateway request running."
+        if self.thread is not None:
+            return mode + " · Wait for the current Gateway operation."
+        try:
+            route = self.reviewed_route()
+        except GatewayError:
+            return mode + " · Setup required: discover a model and review the free plan/quota. No Ollama fallback."
+        return mode + " · " + route.model + " · Reviewed route; approve each public question. No Ollama fallback."
+
+    def _refresh_route_status(self):
+        self.route_status.setText(self.chat_route_status())
 
     def _select_preset(self, _index):
         endpoint = self.provider.currentData()
@@ -186,10 +253,13 @@ class GatewayPage(QWidget):
         self._sync_provider_preset()
         self.available.clear()
         self.discovery_url = None
+        if self.preferred_model_url != self.url.text():
+            self.preferred_model = self.preferred_model_url = ""
         self.model.clear()
         self.no_billing.setChecked(False)
         self.status.setText("Endpoint changed. Recheck connection.")
         self.models_changed.emit()
+        self._review_changed()
 
     def load_preferences(self):
         try:
@@ -197,23 +267,32 @@ class GatewayPage(QWidget):
             validate_url(data["url"])
             self.url.setText(data["url"])
             self.fallback.setChecked(data.get("fallback") is not False)
+            preferred = data.get("preferred_model", "")
+            if isinstance(preferred, str) and preferred:
+                self.preferred_model, self.preferred_model_url = preferred, self.url.text()
+            # Restore routing preference only. Discover and review the free route
+            # anew each launch; no credentials, grants, quota or approval restored.
+            mode = data.get("mode", Mode.LOCAL.value)
+            if mode in tuple(m.value for m in Mode):
+                self.mode.setCurrentText(mode)
         except (OSError, ValueError, KeyError, TypeError, GatewayError):
             pass
-        # External mode and grant require explicit selection every launch.
-        self.mode.setCurrentText(Mode.LOCAL.value)
 
-    def save_preferences(self):
+    def save_preferences(self, announce=True):
         try:
             validate_url(self.url.text())
             self.settings.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.settings.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"version":1,"url":self.url.text(),"fallback":self.fallback.isChecked()}, indent=2),
+            preferred = self.preferred_model if self.preferred_model_url == self.url.text() else ""
+            tmp.write_text(json.dumps({"version":2, "url":self.url.text(), "fallback":self.fallback.isChecked(),
+                                       "mode":self.mode.currentText(), "preferred_model":preferred}, indent=2),
                            encoding="utf-8")
             os.replace(tmp,self.settings)
-            self.status.setText("Preferences saved. Your API key stays in Windows Credential Manager.")
+            if announce:
+                self.status.setText("Preferences saved. Your API key stays in Windows Credential Manager.")
             return True
         except Exception:
-            self.status.setText("Preferences could not be saved.")
+            self.status.setText("Preferences could not be saved. Changes apply for this session only.")
             return False
 
     def refresh_key_status(self):
@@ -302,9 +381,17 @@ class GatewayPage(QWidget):
                     return
                 self.available = {x["id"] for x in items if x["execution_status"] in ("ready", "listed")
                                   and x["id"] not in ("auto","fusion") and not x["id"].startswith("auto:")}
-                self.model.clear()
-                self.model.addItems(sorted(self.available))
                 self.discovery_url = url
+                preferred = self.preferred_model if self.preferred_model_url == url else ""
+                old = self.model.blockSignals(True)
+                try:
+                    self.model.clear()
+                    self.model.addItems(sorted(self.available))
+                    if preferred in self.available:
+                        self.model.setCurrentText(preferred)
+                finally:
+                    self.model.blockSignals(old)
+                self._model_changed(self.model.currentText())
                 self.models_changed.emit()
                 self.status.setText(f"Connected. {len(self.available)} eligible named models listed. Availability is not proof of zero cost, plan status or capability.")
             self._launch(transport, lambda: transport.discover(True), finish)

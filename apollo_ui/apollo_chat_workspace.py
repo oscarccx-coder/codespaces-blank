@@ -233,7 +233,7 @@ class ChatWorkspace(QWidget):
         self.gateway_notice.setWordWrap(True)
         self.gateway_notice.hide()
         main.addWidget(self.gateway_notice)
-        self.backend.currentIndexChanged.connect(self._backend_changed)
+        self.backend.currentIndexChanged.connect(self._backend_selection_changed)
         self.gateway_model.currentTextChanged.connect(self._select_gateway_model)
         options = QHBoxLayout()
         self.models = QComboBox(); self.models.setEditable(True); self.models.setMinimumWidth(110)
@@ -326,16 +326,48 @@ class ChatWorkspace(QWidget):
         gateway.model.currentTextChanged.connect(self._sync_gateway_models)
         gateway.chat_route_requested.connect(self.select_gateway_backend)
         gateway.inference_state_changed.connect(self._backend_changed)
+        gateway.mode_changed.connect(self._gateway_mode_changed)
+        self._gateway_mode_changed()
         self._sync_gateway_models()
-        self._sync_inference_controls()
+
+    def effective_inference_backend(self):
+        # Read the Gateway's authoritative mode at dispatch time, not a
+        # potentially stale or hidden combo box. Online modes never fall back.
+        if self.gateway is not None:
+            return self.gateway.chat_backend()
+        return self.backend.currentData()
+
+    def _gateway_mode_changed(self, *_):
+        old = self.backend.blockSignals(True)
+        try:
+            self.backend.setCurrentIndex(self.backend.findData(self.effective_inference_backend()))
+        finally:
+            self.backend.blockSignals(old)
+        self._backend_changed()
+
+    def _backend_selection_changed(self, *_):
+        if self.gateway is not None:
+            self.gateway.set_chat_backend(self.backend.currentData())
+            self._gateway_mode_changed()
+        else:
+            self._backend_changed()
 
     def select_gateway_backend(self):
-        if not self.busy and not self.io_busy:
+        if self.gateway is not None:
+            self.gateway.set_chat_backend("gateway")
+            self._gateway_mode_changed()
+        elif not self.busy and not self.io_busy:
             self.backend.setCurrentIndex(self.backend.findData("gateway"))
 
+    def inference_status(self):
+        if self.gateway is not None:
+            return self.gateway.chat_route_status()
+        return "Ollama / configured local inference."
+
     def selected_inference_model(self):
-        if self.backend.currentData() == "gateway":
-            return "Gateway · " + (self.gateway_model.currentText() or "Select model")
+        if self.effective_inference_backend() == "gateway":
+            selected = self.gateway.model.currentText() if self.gateway is not None else self.gateway_model.currentText()
+            return "Gateway · " + (selected or "Setup required")
         return self.models.currentText().strip()
 
     def _sync_gateway_models(self, *_):
@@ -363,7 +395,7 @@ class ChatWorkspace(QWidget):
         self.backend_changed.emit()
 
     def _sync_inference_controls(self):
-        remote = self.backend.currentData() == "gateway"
+        remote = self.effective_inference_backend() == "gateway"
         enabled = not self.busy and not self.io_busy
         self.backend.setEnabled(enabled)
         self.gateway_model.setVisible(remote)
@@ -372,6 +404,8 @@ class ChatWorkspace(QWidget):
         self.gateway_settings.setVisible(remote)
         self.gateway_settings.setEnabled(self.gateway is not None)
         self.gateway_notice.setVisible(remote)
+        if remote:
+            self.gateway_notice.setText(self.inference_status())
         self.models.setVisible(not remote)
         self.model_refresh.setVisible(not remote)
         self.models.setEnabled(enabled and not remote)
@@ -379,7 +413,9 @@ class ChatWorkspace(QWidget):
         self.style.setEnabled(enabled and not remote)
         self.memory_check.setEnabled(enabled and not remote and not self.session_store.temporary)
         self.tools_check.setEnabled(enabled and not remote and not self.session_store.temporary)
-        self.connection_label.setText("Intelligence Gateway · public only" if remote else "Your selected Ollama model")
+        active_model = getattr(getattr(self, "turn_client", None), "model", "") if self.busy else ""
+        self.connection_label.setText(active_model or (self.selected_inference_model() if remote else "Your selected Ollama model"))
+        self.connection_label.setToolTip(self.inference_status())
 
     def save_options(self, *_):
         if self._loading:
@@ -806,10 +842,22 @@ class ChatWorkspace(QWidget):
         try:
             route, mode = self.gateway.prepare_chat_route(question)
         except GatewayError as exc:
-            self.status.setText(str(exc))
+            self.status.setText("Gateway selected · " + str(exc) + " Draft retained; no Ollama fallback.")
             return
         if not self._approve_gateway_prompt(route, question):
             self.status.setText("Gateway request not approved. Draft retained; nothing sent.")
+            return
+        # A modal approval processes Qt events. If a route selection changed
+        # in the meantime, never authorize a different endpoint or model.
+        try:
+            reviewed, current_mode = self.gateway.prepare_chat_route(question)
+            if (reviewed.url, reviewed.provider, reviewed.model, reviewed.categories,
+                    reviewed.free_evidence, reviewed.max_calls, reviewed.quota_remaining, current_mode) != (
+                    route.url, route.provider, route.model, route.categories,
+                    route.free_evidence, route.max_calls, route.quota_remaining, mode):
+                raise GatewayError("Gateway selection changed during approval. Review and resend.")
+        except GatewayError as exc:
+            self.status.setText("Gateway selected · " + str(exc) + " Nothing sent.")
             return
         job = PublicJob(question, route.categories[0], owner_approved=True, public_only=True, complex=True)
         task = GatewayChatTask(self.gateway.db, route, mode, job)
@@ -841,7 +889,7 @@ class ChatWorkspace(QWidget):
         if self.busy or self.io_busy:
             return
         question = self.composer.text().strip()
-        if self.backend.currentData() == "gateway":
+        if self.effective_inference_backend() == "gateway":
             self._send_gateway_prompt(question)
             return
         if not question and self.pending_attachments:
