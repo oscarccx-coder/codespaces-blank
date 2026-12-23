@@ -1,7 +1,5 @@
-"""Compact Speak Centre model controls, sharing Chat and Gateway state.
-
-Selecting a specialist never routes private chat to the external Gateway.
-Requests still use its isolated public-only console and per-call approval.
+"""Speak Centre model controls share the real Chat inference backend.
+External requests still require approval of the current public-only message.
 """
 from PySide6.QtWidgets import QWidget, QGridLayout, QComboBox, QLabel, QPushButton
 
@@ -14,6 +12,11 @@ class SpeakModelControls(QWidget):
         layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setColumnStretch(1, 1)
+        self.backend = QComboBox()
+        for index in range(workspace.backend.count()):
+            self.backend.addItem(workspace.backend.itemText(index), workspace.backend.itemData(index))
+        self.backend.currentIndexChanged.connect(self._select_backend)
+        workspace.backend_changed.connect(self.sync_backend)
         self.chat_model = QComboBox()
         self.chat_model.setObjectName("speakChatModel")
         self.chat_model.setAccessibleName("Active chat model")
@@ -24,7 +27,7 @@ class SpeakModelControls(QWidget):
         self.specialist.setObjectName("speakGatewayModel")
         self.specialist.setAccessibleName("Gateway specialist model")
         self.specialist.setPlaceholderText("Discover models in Gateway")
-        self.specialist.setToolTip("Select a discovered specialist. Gateway jobs are separate from private chat and still require approval.")
+        self.specialist.setToolTip("Select the actual Gateway model for an individually approved public prompt.")
         self.open_gateway = QPushButton("Gateway")
         self.open_gateway.setToolTip("Open Gateway connection, provider review and isolated specialist jobs.")
         self.open_gateway.clicked.connect(open_gateway)
@@ -32,12 +35,14 @@ class SpeakModelControls(QWidget):
             # Very long provider IDs must not force the Speak page wider.
             widget.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             widget.setMinimumContentsLength(10)
-        layout.addWidget(QLabel("Chat model"), 0, 0)
-        layout.addWidget(self.chat_model, 0, 1)
-        layout.addWidget(self.refresh, 0, 2)
-        layout.addWidget(QLabel("Specialist"), 1, 0)
-        layout.addWidget(self.specialist, 1, 1)
-        layout.addWidget(self.open_gateway, 1, 2)
+        layout.addWidget(QLabel("Inference"), 0, 0)
+        layout.addWidget(self.backend, 0, 1, 1, 2)
+        layout.addWidget(QLabel("Ollama model"), 1, 0)
+        layout.addWidget(self.chat_model, 1, 1)
+        layout.addWidget(self.refresh, 1, 2)
+        layout.addWidget(QLabel("Gateway model"), 2, 0)
+        layout.addWidget(self.specialist, 2, 1)
+        layout.addWidget(self.open_gateway, 2, 2)
         self.chat_model.currentTextChanged.connect(self._select_chat)
         self.specialist.currentTextChanged.connect(self._select_specialist)
         workspace.models.currentTextChanged.connect(self.sync_chat)
@@ -46,6 +51,18 @@ class SpeakModelControls(QWidget):
         gateway.models_changed.connect(self.sync_gateway)
         self.sync_chat()
         self.sync_gateway()
+        self.sync_backend()
+
+    def _select_backend(self, index):
+        if not self.workspace.busy and not self.workspace.io_busy:
+            self.workspace.backend.setCurrentIndex(
+                self.workspace.backend.findData(self.backend.itemData(index)))
+
+    def sync_backend(self):
+        old = self.backend.blockSignals(True)
+        self.backend.setCurrentIndex(self.backend.findData(self.workspace.backend.currentData()))
+        self.backend.blockSignals(old)
+        self.set_busy(self.workspace.busy or self.workspace.io_busy)
 
     @staticmethod
     def _sync(source, target, include_current=False):
@@ -75,10 +92,13 @@ class SpeakModelControls(QWidget):
             self.workspace.models.setCurrentText(model)
 
     def _select_specialist(self, model):
-        if model and self.gateway.thread is None and model in self.gateway.available:
+        if (model and not (self.workspace.busy or self.workspace.io_busy)
+                and self.gateway.thread is None and model in self.gateway.available):
             self.gateway.model.setCurrentText(model)
 
     def set_busy(self, busy):
-        self.chat_model.setEnabled(not busy)
-        self.refresh.setEnabled(not busy)
-        self.specialist.setEnabled(not busy and self.gateway.thread is None and bool(self.gateway.available))
+        remote = self.workspace.backend.currentData() == "gateway"
+        self.backend.setEnabled(not busy)
+        self.chat_model.setEnabled(not busy and not remote)
+        self.refresh.setEnabled(not busy and not remote)
+        self.specialist.setEnabled(not busy and remote and self.gateway.thread is None and bool(self.gateway.available))

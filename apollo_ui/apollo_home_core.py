@@ -3,7 +3,7 @@ import math
 import random
 import time
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal, Property, QPropertyAnimation, QEasingCurve
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal, Property, QPropertyAnimation, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget, QCheckBox, QPlainTextEdit, QSizePolicy
 
@@ -36,6 +36,15 @@ class ApolloCoreCanvas(QWidget):
         self._theme = Theme()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
+        self._handoff_origin = None
+        self._handoff_progress = 1.0
+        self._handoff_animation = QVariantAnimation(self)
+        self._handoff_animation.setDuration(720)
+        self._handoff_animation.setStartValue(0.0)
+        self._handoff_animation.setEndValue(1.0)
+        self._handoff_animation.setEasingCurve(QEasingCurve.InOutCubic)
+        self._handoff_animation.valueChanged.connect(self._advance_handoff)
+        self._handoff_animation.finished.connect(self._finish_handoff)
 
     def set_apollo_theme(self, theme):
         if theme != self._theme:
@@ -55,8 +64,48 @@ class ApolloCoreCanvas(QWidget):
     def copy_motion_from(self, other):
         for name in ("_phase", "_elapsed", "_ring_angle", "_level"):
             setattr(self, name, getattr(other, name))
-        self.activity = other.activity
+        self.set_activity(other.activity)
+        self._sync_timer()
         self.update()
+
+    def _advance_handoff(self, progress):
+        self._handoff_progress = float(progress)
+        self.update()
+
+    def _finish_handoff(self):
+        self._handoff_animation.stop()
+        self._handoff_origin = None
+        self._handoff_progress = 1.0
+        self.update()
+
+    def prepare_handoff_from(self, source):
+        """Carry the visible desktop globe into the next canvas in screen coordinates."""
+        self.copy_motion_from(source)
+        self._finish_handoff()
+        if self.reduced_motion or source.reduced_motion or not source.isVisible():
+            return
+        x, y, radius, power = source.display_geometry()
+        effect = source.graphicsEffect()
+        if effect is not None and effect.isEnabled() and hasattr(effect, "opacity"):
+            power *= effect.opacity()
+        self._handoff_origin = (source.mapToGlobal(QPointF(x, y)), radius, power)
+        self._handoff_progress = 0.0
+
+    def start_handoff(self):
+        if self._handoff_origin is not None:
+            self._handoff_animation.start()
+
+    def display_geometry(self):
+        x, y, radius = self.core_geometry()
+        if self._handoff_origin is None:
+            return x, y, radius, 1.0
+        origin, source_radius, source_power = self._handoff_origin
+        origin = self.mapFromGlobal(origin)
+        p = self._handoff_progress
+        return (origin.x() + (x - origin.x()) * p,
+                origin.y() + (y - origin.y()) * p,
+                source_radius + (radius - source_radius) * p,
+                source_power + (1.0 - source_power) * p)
 
     def set_activity(self, activity):
         previous = self.activity
@@ -70,12 +119,14 @@ class ApolloCoreCanvas(QWidget):
 
     def set_reduced_motion(self, value):
         self.reduced_motion = bool(value)
+        if self.reduced_motion:
+            self._finish_handoff()
         self._sync_timer()
         self.update()
 
     def _sync_timer(self):
         if self.isVisible() and not self.reduced_motion:
-            interval = ((125 if self.activity.state == "idle" else 60) if self.wallpaper
+            interval = ((125 if self.activity.state == "idle" else 40) if self.wallpaper
                         else (80 if self.activity.state == "idle" else 40))
             if not self.timer.isActive() or self.timer.interval() != interval:
                 self.timer.start(interval)
@@ -89,6 +140,7 @@ class ApolloCoreCanvas(QWidget):
 
     def hideEvent(self, event):
         self.timer.stop()
+        self._finish_handoff()
         super().hideEvent(event)
 
     def _tick(self):
@@ -176,7 +228,8 @@ class ApolloCoreCanvas(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.drawPixmap(0, 0, self._galaxy())
         w, h = self.width(), self.height()
-        paint_core(p, self._theme, *self.core_geometry(), self.core_motion())
+        x, y, radius, power = self.display_geometry()
+        paint_core(p, self._theme, x, y, radius, self.core_motion(), power=power)
 
         if w > 650 and self.show_side_labels:
             p.setFont(QFont("Segoe UI", 8))

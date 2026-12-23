@@ -20,7 +20,7 @@ from apollo_desktop_dock import DesktopDockHost
 from apollo_desktop_widgets import WidgetPreferences
 from apollo_desktop_board import CELL
 from apollo_core_activity import CoreActivity, resolve_activity
-from apollo_home_core import ApolloSpeakCore
+from apollo_home_core import ApolloSpeakCore, ApolloCoreCanvas
 from apollo_sidebar_button import SidebarButton
 from apollo_sidebar import SidebarLayoutStore
 
@@ -187,6 +187,45 @@ class DesktopTests(unittest.TestCase):
         page.set_reduced_motion(True)
         self.assertFalse(page.wallpaper.timer.isActive())
         self.assertTrue(page.wallpaper.reduced_motion)
+
+    def test_wallpaper_handoff_preserves_motion_and_moves_to_full_theme_centre(self):
+        page = DesktopPage(lambda _: False)
+        self.addCleanup(page.close)
+        page.resize(1100, 700)
+        page.show()
+        speak = ApolloCoreCanvas()
+        speak.expanded = True
+        speak.resize(800, 600)
+        speak.move(50, 70)
+        self.addCleanup(speak.close)
+        activity = CoreActivity("speaking", "Speaking", "Playback", .7, True)
+        page.set_activity(activity)
+        page.wallpaper._phase = 2.4
+        page.wallpaper._level = .67
+        speak.prepare_handoff_from(page.wallpaper)
+        sx, sy, sr = page.wallpaper.core_geometry()
+        from PySide6.QtCore import QPointF
+        origin = speak.mapFromGlobal(page.wallpaper.mapToGlobal(QPointF(sx, sy)))
+        self.assertEqual(speak.activity, activity)
+        self.assertEqual(speak._phase, 2.4)
+        self.assertEqual(speak._level, .67)
+        x, y, radius, power = speak.display_geometry()
+        self.assertAlmostEqual(x, origin.x())
+        self.assertAlmostEqual(y, origin.y())
+        self.assertAlmostEqual(radius, sr)
+        self.assertAlmostEqual(power, .45)
+        speak.show()
+        speak.start_handoff()
+        for _ in range(30):
+            QTest.qWait(60)
+            if speak._handoff_origin is None:
+                break
+        self.assertEqual(speak.display_geometry(), (*speak.core_geometry(), 1.0))
+        page.wallpaper.copy_motion_from(speak)
+        self.assertEqual(page.wallpaper.core_motion(), speak.core_motion())
+        speak.set_reduced_motion(True)
+        speak.prepare_handoff_from(page.wallpaper)
+        self.assertIsNone(speak._handoff_origin)
 
     def test_main_core_refresh_routes_observed_speech_to_desktop(self):
         desktop = Mock()
@@ -470,7 +509,7 @@ class DesktopTests(unittest.TestCase):
         host.workspace_content_layout.addWidget(host.stack)
         desktop = host.desktop_page = DesktopPage(lambda _: False)
         desktop.show_desktop()
-        speak = ApolloSpeakCore()
+        speak = host.home_core = ApolloSpeakCore()
         host.stack.addWidget(desktop)
         host.stack.addWidget(speak)
         host.desktop_taskbar = DesktopTaskbar()
@@ -488,18 +527,21 @@ class DesktopTests(unittest.TestCase):
         sync = window_method("_sync_desktop_chrome")
         host._sync_speak_fullscreen_chrome = lambda: sync(host, state["page"])
         host._set_speak_fullscreen = lambda enabled: window_method("_set_speak_fullscreen")(host, enabled)
-        def switch(name):
-            previous = state["page"]
+        host.desktop_windows = Mock()
+        def foreground(name):
             state["page"] = name
-            host.stack.setCurrentWidget(host.pages[name])
             sync(host, name)
-            window_method("_apply_desktop_fullscreen")(host, name, previous)
+        host._set_foreground_page = foreground
+        host._apply_desktop_fullscreen = lambda name, previous: window_method("_apply_desktop_fullscreen")(host, name, previous)
+        def switch(name):
+            window_method("switch_page")(host, name)
         speak.desktop_requested.connect(lambda: switch("Apps"))
         host.resize(1000, 700)
         host.show()
         self.app.processEvents()
         switch("Speak")
         self.app.processEvents()
+        self.assertIsNotNone(speak.canvas._handoff_origin)
         self.assertTrue(host.isFullScreen())
         self.assertTrue(speak.back_to_desktop.isVisible())
         self.assertFalse(dock.active)
