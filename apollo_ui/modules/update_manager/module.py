@@ -606,7 +606,8 @@ class Module:
                     "No other code or existing private data is overwritten. "
                     "Backups are local and UNENCRYPTED.\n\n"
                     "Close any other Apollo processes. If new code is verified, "
-                    "Apollo will automatically close and restart. Continue?",
+                    "Apollo will close first, then a separate progress window will verify the backup, "
+                    "install the update and restart Apollo. Continue?",
                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
                 ) != QMessageBox.Yes:
                     return
@@ -618,6 +619,24 @@ class Module:
                         gateway is not None and gateway.thread is not None):
                     progress.setText("Finish the current chat or Gateway request before updating.")
                     return
+            # Shut down the main application BEFORE snapshotting databases/logs.
+            # The detached progress window waits for this exact PID to exit.
+            if not check_remote and window is not None:
+                from apollo_git_offline_update import schedule_offline_update
+                worker = None
+                try:
+                    set_busy(True)
+                    progress.setText("Opening the external updater and closing Apollo safely…")
+                    worker = schedule_offline_update(self.base, checkout)
+                    if not window.close():
+                        worker.terminate()
+                        worker.wait(timeout=5)
+                        raise RuntimeError("Apollo is still busy. Finish the active operation and retry.")
+                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+                    set_busy(False)
+                    progress.setText("Could not begin offline update: " + str(exc))
+                    advanced_panel.show()
+                return
             set_busy(True)
             state["git_check"] = bool(check_remote)
             if window is not None:
@@ -637,6 +656,7 @@ class Module:
             env.insert("GIT_TERMINAL_PROMPT", "0")
             env.insert("GCM_INTERACTIVE", "Never")
             env.insert("PYTHONUNBUFFERED", "1")
+            env.insert("PYTHONIOENCODING", "utf-8:backslashreplace")
             git_process.setProcessEnvironment(env)
             args = ["-u", str(script), "--root", str(checkout), "--repair-recovery", "--no-pause"]
             if check_remote:
@@ -732,7 +752,11 @@ class Module:
             set_busy(False)
             if exit_code != 0 or exit_status != QProcess.NormalExit:
                 progress_bar.setFormat("Stopped — review details")
-                progress.setText("Git operation stopped. No successful update confirmed. Review the Git output below.")
+                details = git_state["output"].splitlines()
+                cause = next((line for line in reversed(details) if line.startswith("[ERROR]")),
+                             next((line for line in reversed(details) if line.startswith("[STOPPED]")),
+                                  "No verified update result. See the log below."))
+                progress.setText(f"Git operation stopped (exit {exit_code}). {cause}")
                 advanced_panel.show()
                 return
             if git_state["mode"] == "install":
@@ -791,7 +815,7 @@ class Module:
             progress.setText("Scanning private files and recovery blockers (read-only)...")
             def worker():
                 try:
-                    signals.finished.emit("backup-preview", preview_backup(self.base.parent))
+                    signals.finished.emit("backup-preview", preview_backup(self.base.parent if (self.base.parent / ".git").exists() else self.base))
                 except Exception as exc:
                     signals.failed.emit("backup-preview", f"{type(exc).__name__}: {exc}")
             threading.Thread(target=worker, name="ApolloGitBackupPreview", daemon=True).start()
@@ -802,7 +826,7 @@ class Module:
             from apollo_git_backup import default_backup_parent, restore_missing
             folder = QFileDialog.getExistingDirectory(
                 page, "Select an Apollo private backup snapshot",
-                str(default_backup_parent(self.base.parent)))
+                str(default_backup_parent(self.base.parent if (self.base.parent / ".git").exists() else self.base)))
             if not folder:
                 return
             if QMessageBox.question(
@@ -817,7 +841,7 @@ class Module:
             def worker():
                 try:
                     signals.finished.emit("backup-restore",
-                        restore_missing(self.base.parent, Path(folder), emit=lambda _: None))
+                        restore_missing(self.base.parent if (self.base.parent / ".git").exists() else self.base, Path(folder), emit=lambda _: None))
                 except Exception as exc:
                     signals.failed.emit("backup-restore", f"{type(exc).__name__}: {exc}")
             threading.Thread(target=worker, name="ApolloGitMissingRestore", daemon=True).start()
