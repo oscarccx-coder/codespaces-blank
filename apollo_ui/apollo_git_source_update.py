@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 PRIVATE_PARTS = {"storage", "recordings", "audio", "workspace", "models"}
 DATA_FILES = {"apollo_ui/config.local.json", "apollo_ui/config.json",
               "apollo_ui/settings.json", "apollo_ui/ui_state.json",
-              "apollo_ui/modules_state.json", "apollo_ui/apollo_capabilities.json"}
+              "apollo_ui/modules_state.json", "apollo_ui/apollo_capabilities.json", "apollo_ui/api.txt"}
 DATA_SUFFIXES = (".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm", ".db-journal",
                  ".sqlite-wal", ".sqlite-shm", ".sqlite-journal",
                  ".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal",

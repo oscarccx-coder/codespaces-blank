@@ -109,6 +109,34 @@ class RealGitTests(unittest.TestCase):
         code, lines = self.update()
         self.assertEqual(verified_outcome(code, True, lines, after), ("current", None))
 
+    def test_untracked_api_file_preserved_and_ignored_after_update(self):
+        local_api = self.checkout / "apollo_ui" / "api.txt"
+        fixture = b"test-only local configuration (not a credential)"
+        local_api.write_bytes(fixture)
+        # Simulate the actual release introducing the ignore rule.
+        (self.origin / ".gitignore").write_text("/apollo_ui/api.txt\n")
+        git(self.origin, "add", ".gitignore")
+        git(self.origin, "commit", "-m", "Ignore local API configuration")
+        code, lines = self.update()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(local_api.read_bytes(), fixture)
+        self.assertEqual(git(self.checkout, "check-ignore", "apollo_ui/api.txt"), "apollo_ui/api.txt")
+        copies = list(self.backups.glob("*/files/apollo_ui/api.txt"))
+        self.assertEqual(len(copies), 1)
+        self.assertEqual(copies[0].read_bytes(), fixture)
+
+    def test_incoming_api_configuration_is_refused(self):
+        local_api = self.checkout / "apollo_ui" / "api.txt"
+        local_api.write_bytes(b"local fixture")
+        (self.origin / "apollo_ui" / "api.txt").write_bytes(b"remote fixture")
+        git(self.origin, "add", "apollo_ui/api.txt")
+        git(self.origin, "commit", "-m", "unsafe API configuration")
+        code, lines = self.update()
+        self.assertEqual(code, 3, lines)
+        self.assertEqual(local_api.read_bytes(), b"local fixture")
+        self.assertEqual(git(self.checkout, "rev-parse", "HEAD"), self.before)
+        self.assertFalse(any(self.backups.glob("*")))
+
     def test_dirty_code_and_incoming_private_changes_are_blocked(self):
         local_code = self.checkout / "apollo_ui" / "main.py"
         local_code.write_text("local edit\n")
