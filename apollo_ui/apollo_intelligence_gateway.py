@@ -6,6 +6,7 @@ from enum import Enum
 import hashlib
 import http.client
 import json
+import os
 import re
 import socket
 import sqlite3
@@ -374,11 +375,14 @@ class IntelligenceGateway:
         self.stopped.set()
         if self.active:
             self.active.cancel()
-        self.local.cancel_generation()
+        if self.local is not None:
+            self.local.cancel_generation()
 
     def _local(self, job):
         if self.stopped.is_set():
             raise GatewayError("Cancelled.")
+        if self.local is None:
+            raise GatewayError("Local fallback is unavailable for this explicitly selected route.")
         return self.local.chat_once([{"role": "user", "content": job.text}])
 
     def _candidates(self, job):
@@ -416,6 +420,20 @@ class IntelligenceGateway:
         finally:
             self.active = None
             self.ledger.finish(attempt, ok, time.monotonic()-start, tokens)
+
+    def consult_selected(self, route, job):
+        """An explicitly selected public-only Chat turn: one model, no fallback.
+
+        Unlike automatic specialist routing, this never delegates to Ollama if
+        an external route is unavailable, and never tries a different provider.
+        """
+        if os.environ.get("APOLLO_SAFE_MODE") == "1" or self.mode == Mode.LOCAL:
+            raise GatewayError("External inference is disabled by Local Only or safe mode.")
+        if not isinstance(job, PublicJob) or not job.permitted() or not job.text.strip():
+            raise GatewayError("This exact public prompt requires owner approval.")
+        if route not in self.routes or not route.eligible(job.category, len(job.text)):
+            raise GatewayError("Selected Gateway route is unavailable or its review/allowance expired.")
+        return self._external(route, job)
 
     def consult(self, job):
         if not isinstance(job, PublicJob) or job.category not in CATEGORIES:
