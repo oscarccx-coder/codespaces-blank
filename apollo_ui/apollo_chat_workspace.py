@@ -19,6 +19,8 @@ from apollo_chat_files import extract_attachment, build_chat_context, table_summ
 from apollo_personality import personality_instruction
 from ollama_client import OllamaClient
 from workers import ChatTask
+from apollo_gateway_chat import GatewayChatTask
+from apollo_intelligence_gateway import GatewayError, PublicJob
 
 
 class Composer(QPlainTextEdit):
@@ -106,6 +108,7 @@ class ScopedChatManager:
 
 class ChatWorkspace(QWidget):
     models_changed = Signal()
+    backend_changed = Signal()
 
     def __init__(self, owner, base_dir):
         super().__init__()
@@ -121,6 +124,8 @@ class ChatWorkspace(QWidget):
         self.busy = False
         self.io_busy = False
         self.task = None
+        self.gateway = None
+        self._open_gateway = None
         self.background_tasks = []
         self.pending_attachments = []
         self.answer_id = None
@@ -207,6 +212,29 @@ class ChatWorkspace(QWidget):
         self._button("Canvas / Sources", self.toggle_inspector, top)
         self._button("Chat menu", self.chat_menu, top)
         main.addLayout(top)
+        inference = QHBoxLayout()
+        self.backend = QComboBox()
+        self.backend.addItem("Ollama / configured chat", "local")
+        self.backend.addItem("Intelligence Gateway", "gateway")
+        self.backend.setToolTip("Choose the actual inference backend. Gateway sends only an approved public question.")
+        inference.addWidget(self.backend)
+        self.gateway_model = QComboBox()
+        self.gateway_model.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.gateway_model.setMinimumContentsLength(10)
+        self.gateway_model.setPlaceholderText("Discover a Gateway model")
+        inference.addWidget(self.gateway_model, 1)
+        self.gateway_settings = QPushButton("Gateway settings")
+        self.gateway_settings.clicked.connect(lambda: self._open_gateway() if self._open_gateway else None)
+        inference.addWidget(self.gateway_settings)
+        self.gateway_model.hide()
+        self.gateway_settings.hide()
+        main.addLayout(inference)
+        self.gateway_notice = QLabel("Public prompt only · approval required • No history, files, memory or tools sent.")
+        self.gateway_notice.setWordWrap(True)
+        self.gateway_notice.hide()
+        main.addWidget(self.gateway_notice)
+        self.backend.currentIndexChanged.connect(self._backend_changed)
+        self.gateway_model.currentTextChanged.connect(self._select_gateway_model)
         options = QHBoxLayout()
         self.models = QComboBox(); self.models.setEditable(True); self.models.setMinimumWidth(110)
         self.models.setToolTip("Choose an installed model. Selecting a name does not download it.")
@@ -292,6 +320,67 @@ class ChatWorkspace(QWidget):
         if not self._loading:
             self.session_store.update_chat(self.chat_id, draft=self.composer.text(), canvas=self.canvas.toPlainText())
 
+    def bind_gateway(self, gateway, open_gateway):
+        self.gateway, self._open_gateway = gateway, open_gateway
+        gateway.models_changed.connect(self._sync_gateway_models)
+        gateway.model.currentTextChanged.connect(self._sync_gateway_models)
+        gateway.chat_route_requested.connect(self.select_gateway_backend)
+        gateway.inference_state_changed.connect(self._backend_changed)
+        self._sync_gateway_models()
+        self._sync_inference_controls()
+
+    def select_gateway_backend(self):
+        if not self.busy and not self.io_busy:
+            self.backend.setCurrentIndex(self.backend.findData("gateway"))
+
+    def selected_inference_model(self):
+        if self.backend.currentData() == "gateway":
+            return "Gateway · " + (self.gateway_model.currentText() or "Select model")
+        return self.models.currentText().strip()
+
+    def _sync_gateway_models(self, *_):
+        if self.gateway is None:
+            return
+        source = self.gateway.model
+        items = [source.itemText(i) for i in range(source.count())]
+        previous = self.gateway_model.blockSignals(True)
+        self.gateway_model.clear()
+        self.gateway_model.addItems(items)
+        self.gateway_model.setCurrentIndex(self.gateway_model.findText(source.currentText()))
+        self.gateway_model.blockSignals(previous)
+        self._sync_inference_controls()
+        self.backend_changed.emit()
+
+    def _select_gateway_model(self, model):
+        if (self.gateway is not None and model in self.gateway.available
+                and not self.busy and not self.io_busy and self.gateway.thread is None):
+            self.gateway.model.setCurrentText(model)
+        elif self.gateway is not None and model != self.gateway.model.currentText():
+            self._sync_gateway_models()
+
+    def _backend_changed(self, *_):
+        self._sync_inference_controls()
+        self.backend_changed.emit()
+
+    def _sync_inference_controls(self):
+        remote = self.backend.currentData() == "gateway"
+        enabled = not self.busy and not self.io_busy
+        self.backend.setEnabled(enabled)
+        self.gateway_model.setVisible(remote)
+        self.gateway_model.setEnabled(enabled and self.gateway is not None
+                                     and self.gateway.thread is None and bool(self.gateway.available))
+        self.gateway_settings.setVisible(remote)
+        self.gateway_settings.setEnabled(self.gateway is not None)
+        self.gateway_notice.setVisible(remote)
+        self.models.setVisible(not remote)
+        self.model_refresh.setVisible(not remote)
+        self.models.setEnabled(enabled and not remote)
+        self.mode.setEnabled(enabled and not remote)
+        self.style.setEnabled(enabled and not remote)
+        self.memory_check.setEnabled(enabled and not remote and not self.session_store.temporary)
+        self.tools_check.setEnabled(enabled and not remote and not self.session_store.temporary)
+        self.connection_label.setText("Intelligence Gateway · public only" if remote else "Your selected Ollama model")
+
     def save_options(self, *_):
         if self._loading:
             return
@@ -356,6 +445,7 @@ class ChatWorkspace(QWidget):
         self.activity.clear(); self.refresh_chats(); self.refresh_attachments(); self.render()
         self.refresh_sources()
         self.status.setText("Temporary chat: history, tools and saved-memory retrieval are off." if self.session_store.temporary else "Saved on this computer · choose a model and start talking.")
+        self._sync_inference_controls()
         self._guidance_tick()
 
     def new_chat(self, temporary=False):
@@ -683,12 +773,77 @@ class ChatWorkspace(QWidget):
             self.active_core_tool = ""
         elif hasattr(self.owner, "_core_error"):
             self.owner._core_error = ("", 0.0)
+        self._sync_inference_controls()
+        self.backend_changed.emit()
         self._guidance_tick()
+
+    def _approve_gateway_prompt(self, route, question):
+        box = QMessageBox(self.window())
+        box.setWindowTitle("Approve Gateway question")
+        box.setTextFormat(Qt.PlainText)
+        preview = question if len(question) <= 500 else question[:500] + "… (open Show Details for the full message)"
+        box.setText(f"Send this public-only message to {route.model} via {route.provider}?\n\n{preview}")
+        box.setInformativeText("Only the current message will be transmitted to " + route.url +
+            ". No chat history, files, memory, tools or canvas. Confirm the message contains no personal, "
+            "confidential or secret information and the reviewed route remains free-only.")
+        box.setDetailedText(question)
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        box.setDefaultButton(QMessageBox.No)
+        return box.exec() == QMessageBox.Yes
+
+    def _send_gateway_prompt(self, question):
+        # Check everything before creating a message, clearing a draft or
+        # contacting any provider. No local context builder is invoked here.
+        if not question:
+            self.status.setText("Enter a public question for the selected Gateway model.")
+            return
+        if self.pending_attachments or self.include_canvas.isChecked():
+            self.status.setText("Gateway sends only public text. Unstage files/disable canvas, or choose Ollama.")
+            return
+        if self.gateway is None:
+            self.status.setText("Gateway is unavailable. Open Gateway settings.")
+            return
+        try:
+            route, mode = self.gateway.prepare_chat_route(question)
+        except GatewayError as exc:
+            self.status.setText(str(exc))
+            return
+        if not self._approve_gateway_prompt(route, question):
+            self.status.setText("Gateway request not approved. Draft retained; nothing sent.")
+            return
+        job = PublicJob(question, route.categories[0], owner_approved=True, public_only=True, complex=True)
+        task = GatewayChatTask(self.gateway.db, route, mode, job)
+        self.save_options()
+        self.draft_timer.stop()
+        self.session_store.add_message(self.chat_id, "user", question, metadata={"backend": "gateway"})
+        self.packet = {"sources": [], "warnings": ["Gateway response is untrusted and is not automatically included in local model context."],
+                       "history_messages": 0}
+        self.turn_client = task
+        self.current_text = ""; self.rendered_stream = ""; self.activities = []
+        self._cancel_requested = False; self._started = time.monotonic(); self._last_checkpoint = self._started
+        self.answer_id = self.session_store.add_message(self.chat_id, "assistant", "", "streaming",
+            {"model": task.model, "backend": "gateway", "external_untrusted": True})
+        self._loading = True; self.composer.clear(); self._loading = False
+        self.session_store.update_chat(self.chat_id, draft="")
+        self.task = task; self.owner.chat_task = task
+        self.gateway.set_chat_in_progress(True)
+        self._set_busy(True); self.render(); self.refresh_sources(); self.refresh_chats()
+        self.activity.setPlainText("Gateway model: " + task.model + "\nApproved current public prompt only. No local tools or fallback.")
+        self.status.setText("Waiting for " + task.model + " · approved public prompt only")
+        task.signals.chunk.connect(self.on_chunk, Qt.QueuedConnection)
+        task.signals.finished.connect(self.on_finished, Qt.QueuedConnection)
+        task.signals.failed.connect(self.on_failed, Qt.QueuedConnection)
+        task.signals.completed.connect(self.on_completed, Qt.QueuedConnection)
+        self.stream_timer.start()
+        self.owner.thread_pool.start(task)
 
     def send(self):
         if self.busy or self.io_busy:
             return
         question = self.composer.text().strip()
+        if self.backend.currentData() == "gateway":
+            self._send_gateway_prompt(question)
+            return
         if not question and self.pending_attachments:
             question = "Describe and help me understand the attached files."
         if not question:
@@ -776,9 +931,13 @@ class ChatWorkspace(QWidget):
             self._last_checkpoint = time.monotonic()
 
     def _turn_metadata(self):
-        return {"model": self.turn_client.model, "elapsed_seconds": round(time.monotonic() - self._started, 2),
+        result = {"model": self.turn_client.model, "elapsed_seconds": round(time.monotonic() - self._started, 2),
                 "metrics": self.turn_client.last_metrics, "tools": self.activities,
                 "sources": self.packet.get("sources", []), "warnings": self.packet.get("warnings", [])}
+        if getattr(self.turn_client, "backend", None) == "gateway":
+            result.update(backend="gateway", external_untrusted=True, provider=self.turn_client.provider,
+                          requested_model=self.turn_client.requested_model)
+        return result
 
     @Slot(str)
     def on_finished(self, answer):
@@ -827,7 +986,9 @@ class ChatWorkspace(QWidget):
     def stop(self):
         if self.task is not None and self.busy and not self._cancel_requested:
             self._cancel_requested = True; self.task.cancel(); self.stop_button.setEnabled(False)
-            self.status.setText("Stopping generation; any active tool must finish its current operation.")
+            self.status.setText("Cancelling Gateway request; upstream work may not stop immediately."
+                if getattr(self.turn_client, "backend", None) == "gateway" else
+                "Stopping generation; any active tool must finish its current operation.")
 
     @Slot()
     def on_completed(self):
@@ -835,6 +996,8 @@ class ChatWorkspace(QWidget):
         if self._cancel_requested:
             self.session_store.update_message(self.answer_id, self.current_text, "stopped", self._turn_metadata())
         self.task = None; self.owner.chat_task = None
+        if getattr(self.turn_client, "backend", None) == "gateway" and self.gateway is not None:
+            self.gateway.set_chat_in_progress(False)
         self._set_busy(False); self.render(); self.refresh_chats()
         if self._cancel_requested:
             self.status.setText("Stopped · partial answer saved" if not self.session_store.temporary else "Stopped · temporary answer retained for this session")
@@ -869,8 +1032,9 @@ class ChatWorkspace(QWidget):
             content = message["content"]
             # References become internal links only through this trusted renderer.
             body = markdown_html(content)
-            body = re.sub(r"\[source:([a-f0-9]{32})\]", lambda m: self._action("source", m[1], "[source]"), body)
-            body = re.sub(r"\[memory:(\d+)\]", lambda m: self._action("memory", m[1], "[memory:" + m[1] + "]"), body)
+            if not metadata.get("external_untrusted"):
+                body = re.sub(r"\[source:([a-f0-9]{32})\]", lambda m: self._action("source", m[1], "[source]"), body)
+                body = re.sub(r"\[memory:(\d+)\]", lambda m: self._action("memory", m[1], "[memory:" + m[1] + "]"), body)
             actions = []
             if message["status"] != "streaming":
                 actions += [self._action("copy", message["id"], "Copy")]
