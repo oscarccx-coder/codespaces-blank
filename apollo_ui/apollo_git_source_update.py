@@ -11,6 +11,7 @@ reset. This program does not handle signed binary releases.
 from __future__ import annotations
 
 import argparse
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -19,7 +20,8 @@ from datetime import datetime, timezone
 
 PRIVATE_PARTS = {"storage", "recordings", "audio", "workspace", "models"}
 DATA_FILES = {"apollo_ui/config.local.json", "apollo_ui/config.json",
-              "apollo_ui/settings.json"}
+              "apollo_ui/settings.json", "apollo_ui/ui_state.json",
+              "apollo_ui/modules_state.json", "apollo_ui/apollo_capabilities.json"}
 DATA_SUFFIXES = (".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm", ".db-journal",
                  ".sqlite-wal", ".sqlite-shm", ".sqlite-journal",
                  ".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal",
@@ -45,14 +47,21 @@ def protected(path: str) -> bool:
             or name == ".env" or name.startswith(".env.")
             or value in DATA_FILES)
 
+def redact_git_diagnostic(value: str) -> str:
+    value = re.sub(r"(https?://)[^/\s@]+@", r"\1[redacted]@", value, flags=re.I)
+    return re.sub(r"(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]+", "[redacted]", value)
+
+
 def git(root: Path, *args: str, timeout: int = 180) -> bytes:
     result = subprocess.run(["git", "-C", str(root), *args],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            check=False, timeout=timeout)
+                            check=False, timeout=timeout,
+                            stdin=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if result.returncode:
         err = result.stderr.decode("utf-8", errors="replace").strip()
         out = result.stdout.decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"git {' '.join(args)} failed ({result.returncode}): {err or out}")
+        raise RuntimeError(redact_git_diagnostic(f"git {' '.join(args)} failed ({result.returncode}): {err or out}"))
     return result.stdout
 
 
@@ -208,7 +217,7 @@ def run_update(root: Path, *, check_only: bool = False, check_remote: bool = Fal
         emit("[NEXT] Restart Apollo to load updated code if [UPDATED] is present.")
         return 0
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
-        emit(f"[ERROR] {exc}")
+        emit("[ERROR] " + redact_git_diagnostic(str(exc)))
         emit("[SAFE] No reset or destructive cleanup command was performed.")
         return 1
 
