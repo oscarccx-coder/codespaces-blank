@@ -692,7 +692,6 @@ class ApolloWindow(QMainWindow):
         self.sidebar_state = SidebarLayoutStore(BASE_DIR)
         self.hub_manager_dialog = None
         self.hub_edit_mode = False
-        self._desktop_shortcuts_visible = False
 
         self.module_repair_engine = ModuleRepairEngine(
             self.client,
@@ -783,6 +782,8 @@ class ApolloWindow(QMainWindow):
         self.wake_status_button.clicked.connect(lambda: self._toggle_wake_word(False))
         self.statusBar().addPermanentWidget(self.wake_status_button)
         self.wake_status_button.hide()
+        self.statusBar().messageChanged.connect(self._sync_workspace_statusbar)
+        self._sync_workspace_statusbar()
 
         self.core_activity_timer = QTimer(self)
         self.core_activity_timer.setInterval(100)
@@ -1001,7 +1002,11 @@ class ApolloWindow(QMainWindow):
                     item.setSelected(True)
                     break
 
-        page = state.get("current_page", "Speak")
+        page = state.get("current_page", "Apps")
+        # The desktop is the startup workspace, including for installations
+        # whose last saved view was the former legacy Speak page.
+        if page == "Speak":
+            page = "Apps"
         # Legacy Settings > Apps restores into a dedicated full-width view.
         legacy_app = (state.get("version", 1) == 1 and app_open and app_id
                       and page in ("Apps", "Settings") and
@@ -1184,7 +1189,9 @@ class ApolloWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        root.addWidget(self._build_sidebar())
+        # Preserve stable app keys and saved shortcut preferences without
+        # inserting the legacy sidebar into the visible window at all.
+        self._build_shortcut_registry(central)
 
         dock_host = self.desktop_dock_host = DesktopDockHost()
         right = QWidget()
@@ -1192,8 +1199,12 @@ class ApolloWindow(QMainWindow):
         right_layout.setContentsMargins(18, 14, 18, 14)
         right_layout.setSpacing(12)
 
-        self.topbar = self._build_topbar()
-        right_layout.addWidget(self.topbar)
+        # Existing service callbacks still update these fields. Keep only
+        # their hidden state; the former top navigation bar is not built.
+        self.search = QLineEdit(self.shortcut_registry)
+        self.search.returnPressed.connect(self.top_search_send)
+        self.online_dot = QLabel(self.shortcut_registry)
+        self.online_text = QLabel(self.shortcut_registry)
 
         self.stack = QStackedWidget()
         self.pages = {}
@@ -1246,7 +1257,8 @@ class ApolloWindow(QMainWindow):
         for key, action in self.desktop_taskbar.widget_actions.items():
             action.setChecked(self.desktop_page.widget_preferences.values[key][0])
         self.desktop_taskbar.close_requested.connect(self._close_desktop_view)
-        self.desktop_taskbar.favourites_requested.connect(self._toggle_desktop_shortcuts)
+        self.desktop_taskbar.favourites_requested.connect(self._populate_desktop_shortcuts)
+        self._populate_desktop_shortcuts()
         self.desktop_taskbar.edge_requested.connect(self._set_desktop_taskbar_edge)
         self.desktop_taskbar.fullscreen_requested.connect(self._toggle_desktop_fullscreen)
         self.desktop_taskbar.quit_requested.connect(self.close)
@@ -1259,6 +1271,7 @@ class ApolloWindow(QMainWindow):
         self.desktop_fullscreen_shortcut.setEnabled(False)
         self.desktop_dock_shortcut = QShortcut(QKeySequence("F10"), self)
         self.desktop_dock_shortcut.activated.connect(lambda: dock_host.reveal(keyboard=True))
+        self.stack.setCurrentWidget(self.desktop_page)
 
     def _show_desktop_catalog(self):
         self.switch_page("Apps")
@@ -1289,17 +1302,13 @@ class ApolloWindow(QMainWindow):
         self._queue_ui_state_save()
 
     def _apply_desktop_fullscreen(self, name, previous=None):
-        # Enter the desktop workspace only after the initial window geometry has
-        # been centred. All backend applications share the same fullscreen shell.
-        if name == "Speak":
-            if previous and previous != "Speak" and self.isFullScreen():
-                self._set_speak_fullscreen(False)
-            return
+        # Speak always occupies the entire display. Returning to any desktop
+        # application restores the independently saved desktop preference.
         if self._startup_centre_pending:
             return
-        if (self._desktop_fullscreen_preferred and not self.isFullScreen()
-                and (previous is None or previous == "Speak" or name == "Apps")):
-            self._set_speak_fullscreen(True)
+        wanted = name == "Speak" or self._desktop_fullscreen_preferred
+        if wanted != self.isFullScreen():
+            self._set_speak_fullscreen(wanted)
 
     def _activate_desktop_key(self, key):
         if key.startswith("module::"):
@@ -1316,30 +1325,44 @@ class ApolloWindow(QMainWindow):
             self.sidebar_state.set_visible(key, not self.sidebar_state.is_visible(key))
             self._refresh_sidebar()
 
-    def _toggle_desktop_shortcuts(self):
-        self._desktop_shortcuts_visible = not self.sidebar_frame.isVisible()
-        self._sync_desktop_chrome(self._current_page_key())
+    def _populate_desktop_shortcuts(self):
+        # This menu replaces the old drawer. Its order, pin state and custom
+        # labels still come from the owner's existing shortcut preferences.
+        menu = self.desktop_taskbar.favourites_menu
+        menu.clear()
+        for key in ("Hub", *self.sidebar_state.ordered(self.nav_buttons.keys()), "Settings"):
+            if key not in self.nav_buttons or not self.sidebar_state.is_visible(key):
+                continue
+            title = self.sidebar_state.display_label(key, self.sidebar_default_labels.get(key, key))
+            action = menu.addAction(title)
+            action.triggered.connect(lambda checked=False, target=key: self._activate_desktop_key(target))
+        menu.addSeparator()
+        menu.addAction("All applications").triggered.connect(self._show_desktop_catalog)
+        menu.addAction("Manage pinned apps").triggered.connect(self.open_sidebar_manager)
 
     def _sync_desktop_chrome(self, name):
         if not hasattr(self, "desktop_taskbar"):
             return
-        # The backend gets the entire window. Existing customised shortcuts are
-        # still available through the drawer and are never discarded.
-        visible = name == "Speak" or self._desktop_shortcuts_visible
-        self.sidebar_frame.setVisible(visible)
-        self.desktop_taskbar.favourites.setChecked(visible)
-        self.desktop_taskbar.favourites.setEnabled(name != "Speak")
+        # Only the desktop dock or Speak view is visible. There is no legacy
+        # sidebar/topbar, even when returning to a saved workspace.
         self.desktop_dock_host.set_active(name != "Speak")
-        on_desktop = self.stack.currentWidget() is self.desktop_page
-        clean = on_desktop and self.desktop_page._board_active
-        self.workspace_content_layout.setContentsMargins(*((0, 0, 0, 0) if clean else (18, 14, 18, 14)))
-        self.workspace_content_layout.setSpacing(0 if clean else 12)
-        # Chat already has a composer; the taskbar replaces its redundant top
-        # ask field so the conversation keeps its previous vertical space.
-        self.topbar.setVisible(not on_desktop and name != "Chat" and not (name == "Speak" and self.isFullScreen()))
+        self.workspace_content_layout.setContentsMargins(0, 0, 0, 0)
+        self.workspace_content_layout.setSpacing(0)
         self.desktop_taskbar.set_fullscreen(self.isFullScreen())
         title = self.sidebar_state.display_label(name, self.sidebar_default_labels.get(name, name))
         self.desktop_taskbar.select(name, title)
+        self._sync_workspace_statusbar()
+
+    def _sync_workspace_statusbar(self, *_):
+        # A borderless idle desktop, but keep actionable notices and the
+        # stop-microphone control accessible while background work is active.
+        if not hasattr(self, "wake_status_button"):
+            return
+        bar = self.statusBar()
+        speak = self._current_page_key() == "Speak"
+        wake_active = bool(self.chat_wake.enabled) and not speak
+        self.wake_status_button.setVisible(wake_active)
+        bar.setVisible(bool(bar.currentMessage()) or wake_active)
 
     def _close_desktop_view(self, key):
         page = self.pages.get(key)
@@ -1369,151 +1392,46 @@ class ApolloWindow(QMainWindow):
             self.refresh_gpu_status()
             self.refresh_job_history()
         self.speak_fullscreen_shortcut.setEnabled(name == "Speak")
+        self.speak_exit_shortcut.setEnabled(name == "Speak" or self.isFullScreen())
         self.desktop_fullscreen_shortcut.setEnabled(name != "Speak")
         for n, button in self.nav_buttons.items():
             button.setChecked(n == name)
         self._queue_ui_state_save()
 
-    def _build_sidebar(self):
-        side = QFrame()
-        side.setObjectName("sidebar")
-        self.sidebar_frame = side
-
-        v = QVBoxLayout(side)
-        self.sidebar_layout = v
-        v.setContentsMargins(10, 16, 10, 12)
-        v.setSpacing(7)
-
-        self.sidebar_logo = label("△ APOLLO", 20, "#dffbf5", True)
-        v.addWidget(self.sidebar_logo)
-        self.sidebar_tagline = label(
-            "Adaptive Personal Orchestrated\nLearning & Logic Overseer",
-            9, "#8bbab3"
-        )
-        self.sidebar_tagline.setWordWrap(True)
-        v.addWidget(self.sidebar_tagline)
-        v.addSpacing(12)
-
+    def _build_shortcut_registry(self, parent):
+        # A lightweight hidden owner for compatibility with the previous
+        # module/button registry. No legacy navigation frame or layout.
+        self.shortcut_registry = QWidget(parent)
+        self.shortcut_registry.hide()
         self.sidebar_default_labels = {
             "Speak": "Speak", "Hub": "Home", "Apps": "Desktop", "Chat": "Chat", "Medical": "Medical",
             "Train": "Train", "Web": "Web", "Coding": "Workshop",
             "Modules": "Modules", "System": "System", "Memory": "Memory",
             "Settings": "Settings", "Gateway": "Intelligence Gateway",
         }
-        self.sidebar_icons = {
-            "Speak": "◉", "Hub": "⌂", "Apps": "▦", "Chat": "▣", "Medical": "✚", "Train": "◈",
-            "Web": "◎", "Coding": "</>", "Modules": "◇", "System": "▤",
-            "Memory": "◉", "Settings": "⚙", "Gateway": "↔",
-        }
         self.nav_buttons = {}
-        for name in ("Speak", "Hub", "Apps", "Chat", "Medical", "Train", "Web",
-                     "Coding", "Modules", "System", "Memory", "Settings", "Gateway"):
-            b = SidebarButton()
-            b.setCheckable(True)
-            b.clicked.connect(lambda checked=False, n=name: self.switch_page(n))
-            self.nav_buttons[name] = b
-
-        # Permanent destinations: the Speak core and Home dashboard.
-        v.addWidget(self.nav_buttons["Speak"])
-        v.addWidget(self.nav_buttons["Apps"])
-        v.addWidget(self.nav_buttons["Hub"])
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setStyleSheet("QScrollArea { background: transparent; border: 0px; }")
-        self.sidebar_nav_host = QWidget()
-        self.sidebar_nav_host.setStyleSheet("background: transparent;")
-        self.sidebar_nav_layout = QVBoxLayout(self.sidebar_nav_host)
-        self.sidebar_nav_layout.setContentsMargins(0, 0, 0, 0)
-        self.sidebar_nav_layout.setSpacing(5)
-        self.sidebar_nav_layout.setAlignment(Qt.AlignTop)
-        scroll.setWidget(self.sidebar_nav_host)
-        v.addWidget(scroll, 1)
-
-        # Preserve the established dynamic module UI hooks, but use the same
-        # reorderable host as the built-in pages.
-        self.dynamic_nav_host = self.sidebar_nav_host
-        self.dynamic_nav_layout = self.sidebar_nav_layout
-
-        self.sidebar_customize_btn = SidebarButton()
-        self.sidebar_customize_btn.setToolTip("Add / Remove Shortcuts — reorder and rename installed app shortcuts")
-        self.sidebar_customize_btn.clicked.connect(self.open_sidebar_manager)
-        v.addWidget(self.sidebar_customize_btn)
-
-        # Permanent Settings: it cannot be hidden, renamed or moved.
-        v.addWidget(self.nav_buttons["Settings"])
-        self.sidebar_privacy_label = label("Local workspace", 10, "#8cc7be")
-        v.addWidget(self.sidebar_privacy_label)
-        self.nav_buttons["Speak"].setChecked(True)
-        self._refresh_sidebar()
-        return side
+        for name in self.sidebar_default_labels:
+            button = SidebarButton(self.shortcut_registry)
+            button.hide()
+            button.setCheckable(True)
+            button.clicked.connect(lambda checked=False, n=name: self.switch_page(n))
+            self.nav_buttons[name] = button
 
     def _refresh_sidebar(self):
-        if not hasattr(self, "sidebar_nav_layout"):
-            return
-
-        ordered = self.sidebar_state.ordered(self.nav_buttons.keys())
-        # Remove layout references, not the widgets or their signal connections.
-        while self.sidebar_nav_layout.count():
-            self.sidebar_nav_layout.takeAt(0)
-
-        collapsed = bool(self.sidebar_state.state()["collapsed"])
-        width = 76 if collapsed else self.sidebar_state.state()["width"]
-        self.sidebar_frame.setFixedWidth(width)
-        self.sidebar_logo.setText("△" if collapsed else "△ APOLLO")
-        self.sidebar_logo.setAlignment(Qt.AlignCenter if collapsed else Qt.AlignLeft | Qt.AlignVCenter)
-        self.sidebar_tagline.setVisible(not collapsed)
-        self.sidebar_privacy_label.setVisible(not collapsed)
-        self.sidebar_customize_btn.set_navigation("＋", "Manage Shortcuts", collapsed, width - 20)
-
-        for key in ("Speak", "Apps", "Hub", *ordered, "Settings"):
-            button = self.nav_buttons.get(key)
-            if button is None:
-                continue
-            icon = self.sidebar_icons.get(key, "◈")
-            default = self.sidebar_default_labels.get(key, key)
-            title = self.sidebar_state.display_label(key, default)
-            button.set_navigation(icon, title, collapsed, width - 20 - 18)
-            button.setToolTip(title + (" (right-click to remove)" if key not in ("Speak", "Apps", "Hub", "Settings") else ""))
-            if key not in ("Speak", "Apps", "Hub", "Settings") and not button.property("_sidebar_remove_menu_connected"):
-                button.setContextMenuPolicy(Qt.CustomContextMenu)
-                button.customContextMenuRequested.connect(
-                    lambda position, k=key, b=button: self._sidebar_shortcut_menu(k, b, position)
-                )
-                button.setProperty("_sidebar_remove_menu_connected", True)
-            if key not in ("Speak", "Apps", "Hub", "Settings"):
-                self.sidebar_nav_layout.addWidget(button)
-                button.setVisible(self.sidebar_state.is_visible(key))
-            else:
-                button.setVisible(True)
+        # The existing persistence format is retained; only its visual
+        # presentation changes from sidebar to desktop pinned-app menu.
         if hasattr(self, "desktop_page"):
             self.desktop_page.refresh_pins()
-
-    def _sidebar_shortcut_menu(self, key, button, position):
-        """Quick unpin; the app remains installed and accessible elsewhere."""
-        if key in ("Speak", "Apps", "Hub", "Settings") or not self.sidebar_state.is_visible(key):
-            return
-        menu = QMenu(button)
-        remove = menu.addAction("Remove from sidebar")
-        manage = menu.addAction("Manage all apps...")
-        selected = menu.exec(button.mapToGlobal(position))
-        if selected == remove:
-            self.sidebar_state.set_visible(key, False)
-            self._refresh_sidebar()
-        elif selected == manage:
-            self.open_sidebar_manager()
 
     def open_sidebar_manager(self):
         """Edit the navigation without modifying, uninstalling or disabling modules."""
         dialog = QDialog(self)
-        dialog.setWindowTitle("Apollo Sidebar Manager")
+        dialog.setWindowTitle("Apollo Pinned Apps")
         dialog.resize(540, 640)
         layout = QVBoxLayout(dialog)
         layout.addWidget(label(
-            "Tick to add an installed app to the sidebar; untick to remove it. "
-            "Drag to reorder. Shortcuts never uninstall apps. Speak, Desktop, Home and Settings stay available.",
+            "Tick to pin applications in the taskbar's pinned-app menu. Drag to reorder. "
+            "Unpinning never uninstalls an application. Desktop, Speak, Home and Settings remain available.",
             11, "#a5d1c8"
         ))
 
@@ -1569,27 +1487,12 @@ class ApolloWindow(QMainWindow):
             if item is None:
                 return
             text, accepted = QInputDialog.getText(
-                dialog, "Rename Shortcut", "Sidebar label:", text=item.text()
+                dialog, "Rename Shortcut", "Shortcut label:", text=item.text()
             )
             if accepted and text.strip():
                 item.setText(" ".join(text.split())[:36])
         rename.clicked.connect(rename_selected)
         layout.addWidget(rename)
-
-        width_selector = QComboBox()
-        widths = (180, 220, 260, 300, 360)
-        for width in widths:
-            width_selector.addItem(f"{width} px", width)
-        current_width = self.sidebar_state.state()["width"]
-        if current_width not in widths:
-            width_selector.addItem(f"{current_width} px", current_width)
-        width_selector.setCurrentIndex(width_selector.findData(current_width))
-        layout.addWidget(label("Expanded sidebar width", 10, "#a5d1c8"))
-        layout.addWidget(width_selector)
-
-        collapsed_checkbox = QCheckBox("Collapse sidebar to icons")
-        collapsed_checkbox.setChecked(self.sidebar_state.state()["collapsed"])
-        layout.addWidget(collapsed_checkbox)
 
         actions = QHBoxLayout()
         reset_button = QPushButton("Reset to defaults")
@@ -1609,8 +1512,7 @@ class ApolloWindow(QMainWindow):
                     hidden.append(key)
                 labels[key] = item.text()
             self.sidebar_state.apply(
-                order, hidden, labels,
-                width_selector.currentData(), collapsed_checkbox.isChecked()
+                order, hidden, labels
             )
             self._refresh_sidebar()
             dialog.accept()
@@ -1624,59 +1526,11 @@ class ApolloWindow(QMainWindow):
         layout.addLayout(actions)
         dialog.exec()
 
-    def _build_topbar(self):
-        bar = QWidget()
-        h = QHBoxLayout(bar)
-        h.setContentsMargins(0, 0, 0, 0)
-
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Ask Apollo...  •  Enter to send  •  Ctrl+K for commands")
-        self.search.setAccessibleName("Ask Apollo a question")
-        self.search.setToolTip("Write a message to send to Chat. Press Ctrl+K to find an app or command.")
-        self.search.returnPressed.connect(self.top_search_send)
-        h.addWidget(self.search, 1)
-
-        self.online_dot = QLabel("●")
-        self.online_text = QLabel("Apollo status...")
-        self.online_text.setWordWrap(True)
-        self.online_text.setMinimumWidth(100)
-        self.online_text.setMaximumWidth(190)
-        self.online_text.setStyleSheet("color: #8be6d4;")
-        h.addSpacing(14)
-        h.addWidget(self.online_dot)
-        h.addWidget(self.online_text)
-
-        badge = QLabel(self.config.get("user_name", "OS")[:2].upper())
-        badge.setAlignment(Qt.AlignCenter)
-        badge.setFixedSize(42, 42)
-        badge.setStyleSheet(
-            "background:#103536;border:1px solid #1b6d66;border-radius:21px;"
-            "color:#dffff9;font-weight:bold;"
-        )
-        h.addSpacing(12)
-        h.addWidget(badge)
-
-        self.window_close_button = QPushButton("✕")
-        self.window_close_button.setObjectName("windowClose")
-        self.window_close_button.setToolTip(
-            "Close Apollo cleanly"
-        )
-        self.window_close_button.setFixedSize(42, 42)
-        self.window_close_button.clicked.connect(
-            self.close
-        )
-        h.addSpacing(8)
-        h.addWidget(self.window_close_button)
-
-        return bar
-
     def switch_page(self, name):
         widget = self.pages.get(name)
         if widget is None:
             return
         previous = self._current_page_key()
-        if previous == "Speak" and name != "Speak" and self.isFullScreen():
-            self._set_speak_fullscreen(False)
         if name == "Chat" and hasattr(self, "chat_workspace"):
             self.chat_workspace._entry_source = self.home_core.canvas if previous == "Speak" else None
         if name == "Speak" and previous == "Chat" and hasattr(self, "chat_workspace"):
@@ -1684,7 +1538,7 @@ class ApolloWindow(QMainWindow):
         self._desktop_switching = True
         try:
             if name == "Speak":
-                # Speak remains the original dedicated fullscreen voice view.
+                # Speak is a dedicated immersive view, not an internal app window.
                 self.stack.setCurrentWidget(widget)
             else:
                 self.stack.setCurrentWidget(self.desktop_page)
@@ -1952,7 +1806,7 @@ class ApolloWindow(QMainWindow):
         core.mute_requested.connect(self.toggle_speech_mute)
         core.motion_changed.connect(self._save_core_motion)
         core.wake_changed.connect(self._toggle_wake_word)
-        core.fullscreen_requested.connect(self._toggle_speak_fullscreen)
+        core.desktop_requested.connect(lambda: self.switch_page("Apps"))
         core.send_requested.connect(self._send_from_speak)
         core.model_controls = SpeakModelControls(self.chat_workspace, self.pages["Gateway"],
                                                   lambda: self.switch_page("Gateway"), core)
@@ -1962,7 +1816,7 @@ class ApolloWindow(QMainWindow):
         composer.textChanged.connect(lambda: core.sync_draft(composer.text()))
         core.draft.textChanged.connect(self._sync_speak_draft)
         self.speak_fullscreen_shortcut = QShortcut(QKeySequence("F11"), self)
-        self.speak_fullscreen_shortcut.activated.connect(self._toggle_speak_fullscreen)
+        self.speak_fullscreen_shortcut.activated.connect(lambda: self.switch_page("Apps"))
         self.speak_exit_shortcut = QShortcut(QKeySequence("Escape"), self)
         self.speak_exit_shortcut.activated.connect(self._exit_speak_fullscreen)
         self.speak_exit_shortcut.setEnabled(False)
@@ -1985,14 +1839,12 @@ class ApolloWindow(QMainWindow):
         if self.home_core.draft.toPlainText().strip():
             self.send_chat()
 
-    def _toggle_speak_fullscreen(self):
-        self._set_speak_fullscreen(not self.isFullScreen())
-
     def _exit_speak_fullscreen(self):
-        if self.isFullScreen():
-            if self._current_page_key() != "Speak":
-                self._desktop_fullscreen_preferred = False
-                self._queue_ui_state_save()
+        if self._current_page_key() == "Speak":
+            self.switch_page("Apps")
+        elif self.isFullScreen():
+            self._desktop_fullscreen_preferred = False
+            self._queue_ui_state_save()
             self._set_speak_fullscreen(False)
 
     def _set_speak_fullscreen(self, enabled):
@@ -2005,14 +1857,10 @@ class ApolloWindow(QMainWindow):
             else:
                 self.showNormal()
         self._sync_speak_fullscreen_chrome()
-        # Sidebar remains visible, including every existing app shortcut.
 
     def _sync_speak_fullscreen_chrome(self):
-        enabled = self.isFullScreen()
-        self.topbar.setVisible(not enabled)
         name = self._current_page_key()
-        self.home_core.set_fullscreen(enabled and name == "Speak")
-        self.speak_exit_shortcut.setEnabled(enabled)
+        self.speak_exit_shortcut.setEnabled(name == "Speak" or self.isFullScreen())
         self._sync_desktop_chrome(name)
 
     def changeEvent(self, event):
@@ -2046,6 +1894,7 @@ class ApolloWindow(QMainWindow):
             self._core_error = (str(exc), time.monotonic() + 12)
             self.statusBar().showMessage(str(exc), 12000)
         self._refresh_home_core()
+        self._sync_workspace_statusbar()
 
     def _pause_wake_word(self):
         self.chat_wake.pause()
@@ -4492,7 +4341,6 @@ class ApolloWindow(QMainWindow):
             self.nav_buttons.pop(page_key, None)
             self.sidebar_default_labels.pop(page_key, None)
             try:
-                self.dynamic_nav_layout.removeWidget(button)
                 button.deleteLater()
             except Exception:
                 pass
@@ -4639,7 +4487,8 @@ class ApolloWindow(QMainWindow):
             placement = info["placement"]
             default_visible = placement == "sidebar"
             self.sidebar_module_defaults[key] = default_visible
-            button = SidebarButton()
+            button = SidebarButton(self.shortcut_registry)
+            button.hide()
             button.setCheckable(True)
             button.clicked.connect(lambda checked=False, target=module_id:
                                    self.open_module_app(target, exact=True))
@@ -5226,7 +5075,7 @@ class ApolloWindow(QMainWindow):
         self.module_ui_combo = QComboBox()
         self.module_ui_combo.addItem("Hidden / Tool Only", "none")
         self.module_ui_combo.addItem("Settings → Apps", "apps")
-        self.module_ui_combo.addItem("Sidebar Tab", "sidebar")
+        self.module_ui_combo.addItem("Pin to taskbar", "sidebar")
 
         self.module_ui_apply_btn = QPushButton("Apply UI Placement")
         self.module_ui_apply_btn.clicked.connect(
@@ -6413,19 +6262,19 @@ class ApolloWindow(QMainWindow):
             "Apps",
         )
 
-        # Same Sidebar Manager as the sidebar shortcut; no duplicate settings.
+        # Manage desktop taskbar pins using the existing saved preferences.
         self.settings_sidebar_tab = QWidget()
         sidebar_settings = QVBoxLayout(self.settings_sidebar_tab)
         sidebar_settings.addWidget(label(
-            "Choose which built-in pages and installed module shortcuts appear, "
-            "change their order and labels, or collapse the sidebar to icons.",
+            "Choose which applications appear in the desktop taskbar's pinned-app menu, "
+            "and change their order and labels.",
             11, "#a5d1c8"
         ))
-        sidebar_settings_btn = QPushButton("Open Sidebar Manager")
+        sidebar_settings_btn = QPushButton("Manage pinned apps")
         sidebar_settings_btn.clicked.connect(self.open_sidebar_manager)
         sidebar_settings.addWidget(sidebar_settings_btn)
         sidebar_settings.addStretch()
-        self.settings_tabs.addTab(self.settings_sidebar_tab, "Sidebar")
+        self.settings_tabs.addTab(self.settings_sidebar_tab, "Shortcuts")
 
         self.settings_updates_tab = QWidget()
         updates_layout = QVBoxLayout(self.settings_updates_tab)
