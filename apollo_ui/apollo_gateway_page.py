@@ -51,12 +51,15 @@ PROVIDER_LINKS = {
 class GatewayPage(QWidget):
     models_changed = Signal()
     credentials_changed = Signal()
+    chat_route_requested = Signal()
+    inference_state_changed = Signal()
 
     def __init__(self, base_dir, config_reader):
         super().__init__()
         self.base_dir = Path(base_dir)
         self.config_reader = config_reader
         self.thread = None
+        self.chat_in_progress = False
         self.operation = None
         self.settings = self.base_dir / "storage" / "state" / "intelligence_gateway.json"
         self.db = self.base_dir / "storage" / "databases" / "intelligence_gateway.db"
@@ -70,8 +73,8 @@ class GatewayPage(QWidget):
         layout = QVBoxLayout(inner)
         scroll.setWidget(inner)
         root.addWidget(scroll)
-        layout.addWidget(QLabel("Intelligence Gateway | experimental specialist console"))
-        note = QLabel("Normal Apollo chat and modules remain unchanged. This console sends only its isolated prompt after explicit confirmation. No automatic memory, attachment, tool or source-code sharing. No paid inference.")
+        layout.addWidget(QLabel("Intelligence Gateway"))
+        note = QLabel("Choose a reviewed public-only specialist model for Chat, Speak or an isolated job. External inference sends only the individually approved prompt. Memories, attachments, tools and project context are never transmitted automatically. Free-only routes.")
         note.setWordWrap(True)
         layout.addWidget(note)
         self.mode = QComboBox()
@@ -132,6 +135,10 @@ class GatewayPage(QWidget):
             b.clicked.connect(fn)
             layout.addWidget(b)
             self.buttons.append(b)
+        use_chat = QPushButton("Use selected model in Chat & Speak")
+        use_chat.clicked.connect(lambda: self.chat_route_requested.emit())
+        layout.addWidget(use_chat)
+        self.buttons.append(use_chat)
         self.prompt = QPlainTextEdit()
         self.prompt.setPlaceholderText("Enter a public-only specialist question. Do not paste private information.")
         layout.addWidget(self.prompt)
@@ -230,7 +237,7 @@ class GatewayPage(QWidget):
         return self.save_preferences()
 
     def _launch(self, operation, call, finish):
-        if self.thread is not None:
+        if self.thread is not None or self.chat_in_progress:
             return
         self.operation = operation
         self.thread = QThread(self)
@@ -249,6 +256,7 @@ class GatewayPage(QWidget):
         self.stop.setEnabled(True)
         self.status.setText("Request running...")
         self.thread.start()
+        self.inference_state_changed.emit()
 
     @Slot(str)
     def _report_failure(self, message):
@@ -268,8 +276,9 @@ class GatewayPage(QWidget):
         self.thread = None
         self.operation = None
         for button in self.buttons:
-            button.setEnabled(True)
+            button.setEnabled(not self.chat_in_progress)
         self.stop.setEnabled(False)
+        self.inference_state_changed.emit()
 
     def _remote(self):
         if os.environ.get("APOLLO_SAFE_MODE") == "1" or self.mode.currentText() == Mode.LOCAL.value:
@@ -321,6 +330,44 @@ class GatewayPage(QWidget):
         except Exception:
             self.status.setText("Local statistics unavailable.")
 
+    def reviewed_route(self):
+        """Snapshot only the owner-reviewed named route; never read or log a key."""
+        if (self.discovery_url != self.url.text() or self.model.currentText() not in self.available
+                or not self.no_billing.isChecked() or not self.evidence.text().strip()
+                or self.quota.value() <= 0):
+            raise GatewayError("Open Gateway and discover a named model, enter free-tier evidence and remaining quota, then tick Free-only plan and quota reviewed.")
+        route = Route(model=self.model.currentText(), url=self.url.text(),
+            provider=provider_for(self.url.text()), categories=(self.category.currentText(),),
+            free_evidence=self.evidence.text(), expires_at=time.time()+300,
+            no_billing_verified=True, enabled=True, max_calls=self.cap.value(),
+            quota_remaining=self.quota.value(), context_chars=24000)
+        if not route.eligible(self.category.currentText(), 1):
+            raise GatewayError("The selected named model is not eligible on this free-only route.")
+        return route
+
+    def prepare_chat_route(self, question):
+        if self.thread is not None or self.chat_in_progress:
+            raise GatewayError("Wait for the current Gateway request to finish.")
+        mode = Mode(self.mode.currentText())
+        if mode == Mode.LOCAL or os.environ.get("APOLLO_SAFE_MODE") == "1":
+            raise GatewayError("Gateway is in Local Only or safe mode. Choose an external mode in Gateway, or use Ollama.")
+        if not question.strip() or len(question) > 24000:
+            raise GatewayError("Enter a public question up to 24,000 characters.")
+        return self.reviewed_route(), mode
+
+    def set_chat_in_progress(self, busy):
+        self.chat_in_progress = bool(busy)
+        enabled = not self.chat_in_progress and self.thread is None
+        for widget in (*self.buttons, self.mode, self.provider, self.url, self.key,
+                       self.model, self.category, self.evidence, self.quota, self.cap,
+                       self.no_billing, self.fallback, self.complex):
+            widget.setEnabled(enabled)
+        if busy:
+            self.status.setText("Selected Gateway model is answering in Chat. Stop or review the result there.")
+        elif self.thread is None:
+            self.status.setText("Chat request finished. Check Chat for the result or error.")
+        self.inference_state_changed.emit()
+
     def run_job(self):
         try:
             mode = Mode(self.mode.currentText())
@@ -336,20 +383,13 @@ class GatewayPage(QWidget):
             routes = ()
             approved = False
             if mode != Mode.LOCAL and os.environ.get("APOLLO_SAFE_MODE") != "1":
-                if (self.discovery_url != self.url.text() or self.model.currentText() not in self.available
-                        or not self.no_billing.isChecked() or not self.evidence.text().strip()
-                        or self.quota.value() <= 0):
-                    raise GatewayError("First discover a ready named model and review free-only billing, quota and capability.")
+                route = self.reviewed_route()
                 approved = QMessageBox.question(self, "External inference permission",
                     "Send only the question shown in this console to the selected gateway? Confirm it is public, contains no confidential or personal information, and all upstream routes are free-only.",
                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
                 if not approved:
                     return
-                routes = (Route(model=self.model.currentText(),url=self.url.text(),
-                    provider=provider_for(self.url.text()),
-                    categories=(self.category.currentText(),),free_evidence=self.evidence.text(),
-                    expires_at=time.time()+300,no_billing_verified=True,enabled=True,
-                    max_calls=self.cap.value(),quota_remaining=self.quota.value(),context_chars=24000),)
+                routes = (route,)
             else:
                 mode = Mode.LOCAL
             self.db.parent.mkdir(parents=True, exist_ok=True)
@@ -451,7 +491,7 @@ class GatewayKeySettings(QWidget):
         self.status.setText(credential_status(self.endpoint.text()))
 
     def save(self):
-        if self.gateway.thread is not None:
+        if self.gateway.thread is not None or self.gateway.chat_in_progress:
             self.status.setText("Wait for the current Gateway request to finish before changing credentials.")
             return
         endpoint = self.endpoint.text().strip()
@@ -475,7 +515,7 @@ class GatewayKeySettings(QWidget):
             self.status.setText(str(exc))
 
     def remove(self):
-        if self.gateway.thread is not None:
+        if self.gateway.thread is not None or self.gateway.chat_in_progress:
             self.status.setText("Wait for the current Gateway request to finish before changing credentials.")
             return
         endpoint = self.endpoint.text().strip()
