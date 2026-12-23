@@ -50,13 +50,21 @@ def updater_python(base):
     root = Path(base).resolve()
     private = (root / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
     if private.is_file():
-        return str(private.resolve())
+        return str(private)  # Keep the virtual environment executable path on Linux.
     if getattr(sys, "frozen", False):
         raise RuntimeError(
             "Apollo was launched as an executable but its private Python environment "
-            "is missing. Repair Apollo's .venv before installing a signed update."
+            "is missing. Repair Apollo's .venv before installing an update."
         )
-    return sys.executable
+    interpreter = Path(sys.executable)
+    # pythonw has no reliable console streams on Windows. Running an updater
+    # through it can produce exit code zero without any verification markers.
+    if interpreter.name.casefold() == "pythonw.exe":
+        console = interpreter.with_name("python.exe")
+        if not console.is_file():
+            raise RuntimeError("Python console interpreter is missing. Repair Apollo's Python installation.")
+        return str(console)
+    return str(interpreter)
 
 
 def verify_manifest_signature(manifest, public_key_path):
