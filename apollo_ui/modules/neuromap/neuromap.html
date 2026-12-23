@@ -1,0 +1,271 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ZSS NeuroMap</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"><style>
+*{box-sizing:border-box}body{margin:0;background:#09121a;color:#dce9ed;font:16px system-ui}header{padding:22px;border-bottom:1px solid #28434b}small,.muted{color:#91aeb8}h1{margin:4px 0;color:#76efc3;letter-spacing:2px}main{max-width:1050px;margin:auto;padding:18px}nav{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px}button,select,input,textarea{font:inherit;color:inherit;background:#142932;border:1px solid #35535c;border-radius:8px;padding:11px}button{cursor:pointer}button:hover,button.active{border-color:#76efc3;background:#21453e}section,.panel{background:#101e28;border:1px solid #28434b;border-radius:14px;padding:20px;margin-bottom:14px}h2,h3{margin-top:0}p{line-height:1.6} .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.score{font-size:32px;color:#76efc3}svg{width:100%;max-height:350px}label{display:block;margin:12px 0}input[type=range]{width:100%;accent-color:#76efc3}textarea{width:100%;min-height:100px}a{color:#76efc3}.option{display:block;width:100%;text-align:left;margin:8px 0}.good{color:#76efc3}.bad{color:#ffb477}pre{white-space:pre-wrap}button:disabled{opacity:.55}footer{color:#91aeb8;font-size:13px;padding:12px 0}@media(max-width:600px){main{padding:12px}section{padding:14px}.grid{grid-template-columns:1fr}button,select{max-width:100%}nav button{font-size:14px}}.atlas-section{padding:18px;background:linear-gradient(165deg,#102330,#0d1b25);border-color:#2b4756}.atlas-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:13px}.atlas-head h2{margin:0 0 4px;font-size:23px}.atlas-head p{margin:0;font-size:14px}.reset-view{font-size:13px;padding:9px 12px;white-space:nowrap}.area-filter{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 14px}.area-chip{display:inline-flex;align-items:center;gap:7px;background:#10202d;border:1px solid #34505d;font-size:13px;padding:9px 11px;border-radius:7px;white-space:nowrap}.area-chip i,.atlas-topic i{width:9px;height:9px;border-radius:50%;background:var(--area);flex:none;box-shadow:0 0 7px var(--area)}.area-chip.active{border-color:var(--area);color:var(--area);background:#193242;box-shadow:inset 0 -2px 0 var(--area)}.atlas-layout{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(235px,1fr);gap:13px;align-items:start}.brain-stage{position:relative;border:1px solid #284657;border-radius:12px;overflow:hidden;background:#06101b;min-width:0}.brain-stage canvas{display:block;width:100%;height:auto;aspect-ratio:920/590;touch-action:none;cursor:grab}.brain-stage canvas:active{cursor:grabbing}.brain-hint{position:absolute;top:13px;right:12px;background:#081421bb;color:#9fbdce;border:1px solid #314757;border-radius:5px;font-size:11px;padding:5px 8px;pointer-events:none}.brain-column{min-width:0}.atlas-evidence{min-width:0;background:#0a1924;border:1px solid #284657;border-radius:12px;padding:13px}.atlas-summary{padding-bottom:12px;border-bottom:1px solid #2a4251}.atlas-summary>small{font-size:10px;letter-spacing:.65px;color:var(--area)}.atlas-summary h3{font-size:17px;margin:5px 0 11px;color:#dce9ed}.atlas-stat{display:flex;align-items:center;gap:10px}.atlas-stat strong{font-size:29px;color:var(--area);font-variant-numeric:tabular-nums}.atlas-stat span{font-size:12px;color:#c4d5df}.atlas-stat small{display:block;font-size:10px;margin-top:3px}.atlas-progress{height:5px;border-radius:4px;background:#223b4a;margin-top:10px;overflow:hidden}.atlas-progress i{display:block;height:100%;background:var(--area);box-shadow:0 0 8px var(--area)}.topic-list{margin:9px 0;display:grid;gap:5px}.atlas-topic{display:flex;align-items:center;text-align:left;gap:9px;width:100%;border:1px solid transparent;background:transparent;color:#dce9ed;padding:7px 5px;border-radius:5px;font-size:12px}.atlas-topic.chosen{border-color:var(--area);background:#193242}.atlas-topic:hover{border-color:var(--area)}.atlas-topic span{flex:1;min-width:0}.atlas-topic small{display:block;margin-top:3px;font-size:10px}.atlas-topic b{color:var(--area);font-size:12px;font-variant-numeric:tabular-nums}.topic-detail{border-top:1px solid #284657;padding-top:12px}.topic-detail>small{font-size:10px;letter-spacing:.5px;color:#9ab5c4}.topic-detail h3{margin:5px 0;font-size:16px}.topic-detail p{font-size:12px;line-height:1.5;margin:7px 0}.practice{width:100%;font-size:12px;margin-top:5px;border-color:#76efc3;color:#76efc3}.rotate-control{display:flex;align-items:center;gap:12px;margin-top:12px;max-width:550px}.rotate-control label{margin:0;font-size:13px;color:#a5becb}.rotate-control input{flex:1;margin:0;padding:0;accent-color:#76efc3}.atlas-key{display:flex;flex-wrap:wrap;gap:15px;margin:12px 0;color:#91aeb8;font-size:11px}.atlas-key span{display:inline-flex;align-items:center;gap:6px}.atlas-key i{display:inline-block}.key-node{height:7px;width:7px;border:2px solid #76efc3;border-radius:50%}.key-link{width:15px;height:1px;background:#76efc3}.key-ring{height:10px;width:10px;border-radius:50%;border:2px solid #76efc3;border-right-color:#29404b}.atlas-disclaimer{margin:5px 0 0;color:#91aeb8;font-size:11px;line-height:1.5}
+@media(max-width:760px){.atlas-layout{grid-template-columns:1fr}.atlas-section{padding:12px}.atlas-head h2{font-size:20px}.area-filter{gap:6px}.area-chip{padding:8px;font-size:12px}.brain-hint{font-size:9px;top:6px;right:6px}.atlas-evidence{padding:11px}.atlas-topic{font-size:13px;min-height:41px}.atlas-key{gap:8px}.atlas-layout{gap:10px}}
+</style><header><small>ZSS LABORATORIES / PERSONAL ACADEMY</small><h1>NEUROMAP <small>V1.3</small></h1><div class="muted">Learn · Experiment · Connect</div></header><main><nav id="nav"></nav><div id="app"></div><footer>Local-first prototype · Knowledge relationships, not measured biological neural pathways.</footer></main><script>
+const lessons=[
+['e1','Electronics','Voltage, current & resistance','Voltage is energy per unit charge. Current is charge per second. Resistance opposes current. Ohm’s law: V = IR. A series resistor limits LED current.','Build a 4.5 V battery circuit with a red LED and 330 Ω resistor. Disconnect power before changing components. Measure voltage across the resistor and calculate current using I = V/R. Never connect a meter in current mode across a battery.','https://www.allaboutcircuits.com/textbook/direct-current/',''],
+['e2','Electronics','Series & parallel','Series resistances add. Parallel branches share voltage; their currents add. Two equal parallel resistors have half the resistance of one.','With a 3 AA battery holder and two 1 kΩ resistors, measure total resistance with power disconnected, first in series then parallel. Predict both values first.','https://www.allaboutcircuits.com/textbook/direct-current/','e1'],
+['e3','Electronics','Capacitors & electric fields','Capacitors store energy in electric fields; inductors store energy in magnetic fields. An RC circuit has time constant τ = RC. After one time constant a charging capacitor reaches about 63% of its final voltage.','Use a 3 AA battery holder, 10 kΩ resistor and 100 µF capacitor rated at least 10 V. Observe polarity, charge through the resistor and measure voltage over time. Disconnect and discharge through the resistor before handling.','https://www.allaboutcircuits.com/textbook/direct-current/','e1'],
+['e4','Electronics','Transistor switching','A bipolar transistor can use a small base current to control a larger collector current. A base resistor limits base current.','Draw a low-voltage NPN LED switch with a base resistor and LED series resistor. Identify the actual transistor pinout from its datasheet before building.','https://www.allaboutcircuits.com/textbook/semiconductors/','e2'],
+['p1','Physics','Force and motion','Newton’s second law relates net force, mass and acceleration: F = ma. Velocity describes speed and direction.','Roll a toy car down a gentle ramp. Record travel time over a fixed distance for three trials and compare averages.','https://openstax.org/details/books/college-physics-2e',''],
+['m1','Mathematics','Algebra and equations','An equation stays balanced when the same operation is applied to both sides. Isolate the unknown using inverse operations.','Rearrange V = IR to solve for R and I, then check with three numerical examples.','https://www.khanacademy.org/math/algebra',''],
+['c1','Programming','Python and variables','Variables hold values. Arithmetic expressions compute new values. Python uses ** for powers and / for division.','Write a Python script that accepts voltage and resistance and prints current. Test it with 6 V and 300 Ω. Handle zero resistance.','https://docs.python.org/3/tutorial/',''],
+['g1','Engineering','Measurement and uncertainty','Repeated measurements help estimate variability. Accuracy is closeness to the true value; precision is repeatability.','Measure the same object five times with a ruler. Record the range and mean. Explain one possible systematic error.','https://openstax.org/details/books/college-physics-2e','']];
+const bank={e1:[['What limits LED current?','Series resistor','Capacitor','Battery holder','Wire','A resistor limits current.'],['Current at 6 V across 300 Ω?','20 mA','2 mA','200 mA','50 mA','I = 6/300 A = 20 mA.']],e2:[['Two 1 kΩ resistors in series?','2 kΩ','500 Ω','1 kΩ','4 kΩ','Series resistances add.'],['Two 1 kΩ resistors in parallel?','500 Ω','2 kΩ','1 kΩ','250 Ω','Equal parallel resistors halve resistance.']],e3:[['Where does a capacitor store energy?','Electric field','Magnetic field','Chemical bonds','Mechanical motion','A capacitor stores energy in its electric field.'],['Time constant of 10 kΩ and 100 µF?','1 s','10 s','0.1 s','100 s','10000 × 0.0001 = 1 second.']],e4:[['What limits base current?','Base resistor','Collector wire','Battery holder','LED lens','The base resistor limits current.']],p1:[['Net force on 2 kg accelerating at 3 m/s²?','6 N','1.5 N','5 N','9 N','F = ma = 6 N.']],m1:[['Solve 3x + 2 = 14.','4','6','12','16','Subtract 2 and divide by 3.']],c1:[['What does Python 2 ** 3 return?','8','6','9','5','** means exponentiation.']],g1:[['What describes repeatability?','Precision','Accuracy','Mass','Resolution','Precision describes agreement between repeated measurements.']]};
+let defaults={history:[],notes:{},memory:[]};let state;try{state=JSON.parse(localStorage.getItem('zss-neuromap-v1'))||defaults}catch{state=defaults}let page='Knowledge map',chosen='e3',question=null;const app=document.getElementById('app');const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));function save(){try{localStorage.setItem('zss-neuromap-v1',JSON.stringify(state))}catch{alert('Browser storage unavailable. Export your profile before closing.')}}function records(id){return state.history.filter(x=>x.id===id)}function mastery(id){let a=records(id);return a.length?Math.round(100*a.filter(x=>x.ok).length/a.length):null}function due(id){let a=records(id);return !a.length||!a.at(-1).ok||Date.now()-a.at(-1).at>86400000*Math.min(7,a.filter(x=>x.ok).length)}function recommend(){return lessons.find(l=>records(l[0]).length&&due(l[0])&&mastery(l[0])<70)||lessons.find(l=>!records(l[0]).length)||lessons.find(l=>due(l[0]))||lessons[0]}function go(p,id){page=p;if(id)chosen=id;sessionCount=0;sessionCorrect=0;question=null;render()}function render(){document.getElementById('nav').innerHTML=['Dashboard','Lessons','Knowledge map','Memory training','Circuit lab','Journal','Research'].map(p=>`<button class="${page===p?'active':''}" onclick="go('${p}')">${p}</button>`).join('');let l=lessons.find(x=>x[0]===chosen);if(page==='Dashboard'){let r=recommend();app.innerHTML=`<section><small>RECOMMENDED NEXT LESSON</small><h2>${r[2]}</h2><p>${r[3]}</p><button onclick="go('Lessons','${r[0]}')">Start learning</button></section><div class="grid"><section><small>Recorded quiz performance</small><div class="score">${state.history.length?Math.round(100*state.history.filter(h=>h.ok).length/state.history.length)+'%':'—'}</div>${state.history.length?state.history.filter(h=>h.ok).length+' of '+state.history.length+' correct':'Start a lesson to record progress'}</section><section><small>Concepts explored</small><div class="score">${lessons.filter(l=>records(l[0]).length).length}/${lessons.length}</div></section><section><small>Review candidates</small><div class="score">${lessons.filter(l=>due(l[0])).length}</div></section></div>`}else if(page==='Lessons'){app.innerHTML=`<div class="grid"><section>${lessons.map(x=>`<button class="option ${chosen===x[0]?'active':''}" onclick="go('Lessons','${x[0]}')">${x[1]} · ${x[2]} ${mastery(x[0])===null?'':mastery(x[0])+'%'}</button>`).join('')}</section><section><small>${l[1]}</small><h2>${l[2]}</h2><p>${l[3]}</p><a href="${l[5]}" target="_blank" rel="noopener">Further reading</a><h3 style="margin-top:24px">Practical assignment</h3><p>${l[4]}</p><label>Difficulty <select onchange="level=this.value;sessionCount=0;sessionCorrect=0;start()"><option ${level==='Foundation'?'selected':''}>Foundation</option><option ${level==='Intermediate'?'selected':''}>Intermediate</option><option ${level==='Advanced'?'selected':''}>Advanced</option></select></label><button onclick="reviewOnly=false;start()">Generate more questions</button> <button onclick="reviewOnly=true;start()">Review mistakes</button><p class="muted">${pool(chosen,level).length} available questions at this level. Difficulty currently changes numerical complexity.</p><div id="quiz"></div><h3 style="margin-top:24px">Experiment notes</h3><textarea id="note" placeholder="Prediction, observations, results and conclusion">${esc(state.notes[chosen]||'')}</textarea><button onclick="state.notes[chosen]=document.getElementById('note').value;save();this.textContent='Saved'">Save notes</button></section></div>`}else if(page==='Knowledge map'){atlas()}else if(page==='Memory training'){memoryPage()}else if(page==='Circuit lab'){app.innerHTML=`<section><h2>LED circuit simulator</h2><svg viewBox="0 0 340 160"><path d="M50 65V25H130 M210 25H290V65 M290 100V135H50V100" fill="none" stroke="#91aeb8" stroke-width="3"/><path d="M130 25l10 -10 10 20 10 -20 10 20 10 -20 10 20 20 -10" fill="none" stroke="#ffb477" stroke-width="3"/><path d="M30 65H70 M39 100H61" stroke="white" stroke-width="4"/><circle id="led" cx="290" cy="82" r="17" fill="#76efc3"/><text x="50" y="120" fill="white" font-size="12">Battery</text><text x="270" y="120" fill="white" font-size="12">LED</text></svg><label>Voltage <span id="vl"></span><input id="v" type="range" min="1" max="9" step="0.5" value="4.5" oninput="calc()"></label><label>Resistance <span id="rl"></span><input id="r" type="range" min="100" max="1000" step="10" value="330" oninput="calc()"></label><div id="result"></div><p class="muted">Simplified model assumes 2 V forward drop and 20 mA maximum. Check actual datasheets before building.</p></section>`;calc()}else if(page==='Journal'){app.innerHTML=`<section><h2>Laboratory journal</h2>${Object.entries(state.notes).map(([id,n])=>`<h3>${esc(lessons.find(l=>l[0]===id)?.[2]||id)}</h3><p>${esc(n)}</p>`).join('')||'No experiment notes yet.'}<h3>Assessment history</h3>${state.history.slice().reverse().map(h=>`<p>${esc(h.id)} · ${h.ok?'Correct':'Review'} · ${esc(h.note||'')} · ${new Date(h.at).toLocaleDateString()}</p>`).join('')}<button onclick="exportData()">Export profile JSON</button> <button onclick="document.getElementById('profileFile').click()">Import profile JSON</button><input hidden id="profileFile" type="file" accept=".json,application/json" onchange="importData(this)"><p id="importStatus" class="muted"></p></section>`}else{app.innerHTML=`<section><h2>Research library</h2><p>Curated starting points. Live autonomous research is not connected in this version.</p>${[...new Map(lessons.map(l=>[l[5],l])).values()].map(l=>`<p><a href="${l[5]}" target="_blank" rel="noopener">${l[1]} reference</a></p>`).join('')}<h3>Find new material</h3><input id="search" placeholder="e.g. RC circuit exercises"><button onclick="window.open('https://www.google.com/search?q='+encodeURIComponent(document.getElementById('search').value),'_blank','noopener')">Search web</button></section>`}}function calc(){let v=+document.getElementById('v').value,r=+document.getElementById('r').value,i=Math.max(0,(v-2)/r);document.getElementById('vl').textContent=v+' V';document.getElementById('rl').textContent=r+' Ω';document.getElementById('led').style.opacity=Math.max(.12,Math.min(1,i*70));document.getElementById('result').innerHTML=`<div class="score">${(i*1000).toFixed(2)} mA</div>Resistor power ${(i*i*r).toFixed(3)} W <p class="${i>.02?'bad':'good'}">${i>.02?'Exceeds assumed LED rating':'Within assumed current limit'}</p>`}
+const formats={e1:4,e2:3,e3:3,e4:2,p1:3,m1:3,c1:4,g1:3};
+function generated(id,n,k,t){
+ const q=(stem,a,wrong,why,unit='')=>[stem,...[a,...wrong].map(x=>Number(x.toFixed(5))+unit),why];
+ switch(id){
+ case 'e1': if(t===0)return q(`Current through ${k*100} Ω at ${n} V?`,10*n/k,[n/k,100*n/k,1000*n/k],'I = V/R; multiply amperes by 1000.',' mA'); if(t===1)return q(`Voltage across ${k*100} Ω carrying ${n*10} mA?`,n*k,[n*k+1,n*k*10,n*k/10],'V = IR.',' V'); if(t===2)return q(`Resistance at ${n*k} V and ${n*10} mA?`,k*100,[k*10,k*1000,k*100+10],'R = V/I.',' Ω'); return q(`Power at ${n} V and ${k} A?`,n*k,[n*k+1,n*k*2,n*k/2],'P = VI.',' W');
+ case 'e2': if(t===0)return q(`Series: ${n} kΩ and ${k} kΩ?`,n+k,[n+k+1,n+k+2,(n+k)/2],'Add series resistances.',' kΩ'); if(t===1)return q(`${k} identical ${n*k} kΩ resistors in parallel?`,n,[n*k,n*k*k,n+1],'Divide one resistance by branch count.',' kΩ'); return q(`Parallel branches draw ${n} mA and ${k} mA. Total?`,n+k,[n+k+1,n+k+2,(n+k)/2],'Branch currents add.',' mA');
+ case 'e3': if(t===0)return q(`RC time constant: ${n} kΩ and ${k*100} µF?`,n*k/10,[n*k,n*k/100,n*k*10],'τ = RC in ohms and farads.',' s'); if(t===1)return q(`Charge on ${n} µF at ${k} V?`,n*k,[n*k+1,n*k*2,n*k/2],'Q = CV.',' µC'); return q(`Energy in ${2*n} µF at ${k} V?`,n*k*k,[2*n*k*k,n*k*k+1,n*k*k/2],'E = ½CV².',' µJ');
+ case 'e4': if(t===0)return q(`Assume base-emitter drop 0.7 V. Supply ${n+0.7} V through ${k} kΩ. Base current?`,n/k,[n/k*10,n/k/10,n/k*100],'Subtract the junction drop, then use Ohm’s law.',' mA'); return q(`In an ideal active-region model, base current ${n} µA and gain ${k*10}. Collector current?`,n*k*10,[n*k,n*k*100,n*k*10+1],'Collector current = gain × base current. Saturation is excluded.',' µA');
+ case 'p1': if(t===0)return q(`Net force on ${n} kg accelerating at ${k} m/s²?`,n*k,[n*k+1,n*k*2,n*k/2],'F = ma.',' N'); if(t===1)return q(`Speed over ${n*k} m in ${k} s?`,n,[n+1,n*2,n/2],'Speed = distance/time.',' m/s'); return q(`Kinetic energy of ${2*n} kg moving at ${k} m/s?`,n*k*k,[n*k*k*2,n*k*k+1,n*k*k/2],'KE = ½mv².',' J');
+ case 'm1': if(t===0)return q(`Solve ${k}x + 3 = ${k*n+3}.`,n,[n+1,n-1,n+2],'Subtract 3, then divide by the coefficient.'); if(t===1)return q(`Solve x/${k} = ${n}.`,n*k,[n*k+1,n*k*2,n*k/2],'Multiply both sides by the denominator.'); return q(`Solve ${k}x − ${n} = ${k*n-n}.`,n,[n+1,n-1,n+2],'Add the constant, then divide.');
+ case 'c1': if(t===0)return q(`Python: ${n} * ${k} + 1`,n*k+1,[n*k,n*k+2,n*(k+1)],'Multiplication precedes addition.'); if(t===1)return q(`Python: ${n*k+1} // ${k}`,n,[n+1,n-1,n+2],'// is floor division.'); if(t===2)return q(`Python: ${n*k+1} % ${k}`,1,[0,2,3],'% returns the remainder.'); return q(`Python: len(range(${n}, ${n+k}))`,k,[k+1,k-1,k+2],'range excludes its stop value.');
+ case 'g1': if(t===0)return q(`Mean of ${n}, ${n+k}, ${n+2*k} mm?`,n+k,[n+k+1,n+k-1,n+k+2],'Sum the readings and divide by three.',' mm'); if(t===1)return q(`Range of ${n}, ${n+k}, ${n+2*k} mm?`,2*k,[k,2*k+1,2*k+2],'Range = maximum minus minimum.',' mm'); return q(`A ruler reads ${n+k} mm for a reference of ${n} mm. Signed error?`,k,[-k,k+1,k+2],'Signed error = reading minus reference.',' mm');
+ }}
+function pool(id,level){let out=[...bank[id]];let lo=level==='Foundation'?2:level==='Advanced'?12:6;for(let n=lo;n<lo+10;n++)for(let k=2;k<10;k++)for(let t=0;t<formats[id];t++){let a=generated(id,n,k,t);if(new Set(a.slice(1,5)).size===4)out.push(a)}return [...new Map(out.map(a=>[a[0],a])).values()]}
+let level='Foundation', sessionCount=0, sessionCorrect=0, reviewOnly=false;
+function start(){let all=pool(chosen,level), hist=records(chosen), latest=new Map(hist.map(h=>[h.note,h.ok]));let missed=all.filter(q=>latest.get(q[0])===false), fresh=all.filter(q=>!latest.has(q[0]));let candidates=reviewOnly&&missed.length?missed:fresh.length?fresh:missed.length?missed:all;let q=candidates[Math.floor(Math.random()*candidates.length)];question=q;let opts=q.slice(1,5).map((s,i)=>({s,i}));for(let i=opts.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[opts[i],opts[j]]=[opts[j],opts[i]]}document.getElementById('quiz').innerHTML=`<p class="muted">Session: ${sessionCorrect}/${sessionCount} correct · ${fresh.length} unseen questions at this level</p><h3>${esc(q[0])}</h3>${opts.map(o=>`<button class="option" onclick="answer(${o.i})">${esc(o.s)}</button>`).join('')}`}
+function answer(i){if(!question)return;let q=question;question=null;sessionCount++;if(i===0)sessionCorrect++;state.history.push({id:chosen,ok:i===0,at:Date.now(),note:q[0]});save();document.getElementById('quiz').innerHTML=`<p class="${i===0?'good':'bad'}">${i===0?'Correct':'Review needed: '+esc(q[1])}</p><p>${esc(q[5])}</p><button onclick="start()">Next question</button>`}function exportData(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));a.download='neuromap-profile.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+// Merge explicit local exports. Reject oversized or malformed data and retain
+// current notes when a conflicting imported note exists.
+function mergeNeuroMapProfile(raw){
+ const known=new Set(lessons.map(l=>l[0])),modes=new Set(['digits','words','pairs','reverse']);
+ if(!raw||typeof raw!=='object'||!Array.isArray(raw.history)||!raw.notes||typeof raw.notes!=='object'||Array.isArray(raw.notes)||raw.memory!==undefined&&!Array.isArray(raw.memory))throw Error('Invalid NeuroMap profile');
+ if(raw.history.length>20000||(raw.memory||[]).length>10000)throw Error('Profile exceeds supported record limit');
+ const validDate=v=>Number.isFinite(v)&&v>=0&&v<=Date.now()+86400000;
+ let history=raw.history.map(h=>{if(!h||!known.has(h.id)||typeof h.ok!=='boolean'||!validDate(h.at)||typeof(h.note??'')!=='string')throw Error('Invalid assessment entry');return {id:h.id,ok:h.ok,at:h.at,note:(h.note||'').slice(0,500)}});
+ let memory=(raw.memory||[]).map(m=>{if(!m||!modes.has(m.mode)||!Number.isFinite(m.score)||m.score<0||m.score>1||!Number.isInteger(m.level)||m.level<1||m.level>20||!validDate(m.at))throw Error('Invalid memory entry');return {mode:m.mode,score:m.score,level:m.level,at:m.at}});
+ let notes={...state.notes};for(const id of known)if(typeof raw.notes[id]==='string'&&!notes[id])notes[id]=raw.notes[id].slice(0,20000);
+ const unique=(entries,key)=>[...new Map(entries.map(x=>[key(x),x])).values()].sort((a,b)=>a.at-b.at);
+ const next={history:unique([...state.history,...history],h=>JSON.stringify([h.id,h.ok,h.at,h.note||''])),notes,memory:unique([...(state.memory||[]),...memory],m=>JSON.stringify([m.mode,m.level,m.at,m.score]))};
+ if(next.history.length>20000||next.memory.length>10000)throw Error('Merged profile exceeds supported record limit');
+ // Only change live state after persistent browser storage succeeds.
+ localStorage.setItem('zss-neuromap-v1',JSON.stringify(next));state=next;return {history:next.history.length,memory:next.memory.length};
+}
+async function importData(input){
+ const file=input.files?.[0];if(!file)return;
+ const status=document.getElementById('importStatus');
+ try{if(file.size>2*1024*1024)throw Error('Profile is larger than 2 MiB');
+ const raw=JSON.parse(await file.text());
+ if(!confirm('Merge this exported profile into your local NeuroMap history? Existing notes and attempts are preserved.'))return;
+ const result=mergeNeuroMapProfile(raw);render();document.getElementById('importStatus').textContent='Imported profile · '+result.history+' assessments and '+result.memory+' memory trials saved.';
+ }catch(error){if(status)status.textContent='Import failed: '+String(error.message||error);}
+ finally{input.value='';}
+}
+const AREAS=[
+ {name:'Electronics',color:'#55e6bd',short:'Electronics'},
+ {name:'Physics',color:'#f7b25e',short:'Physics'},
+ {name:'Mathematics',color:'#65c7ff',short:'Maths'},
+ {name:'Programming',color:'#b5a0ff',short:'Coding'},
+ {name:'Engineering',color:'#f888bb',short:'Engineering'},
+ {name:'Memory',color:'#ffdf75',short:'Memory'}
+];
+// Topic positions illustrate relationships on a shared cortex. They are not
+// anatomical measurements or a claim that a subject lives in one brain region.
+const regions=[
+ ['e1','Parietal / frontal',-.78,-.44,.15,'Numerical relationships and working memory support circuit calculations.','Electronics','Ohm’s law'],
+ ['e2','Parietal / frontal',-.84,-.09,-.02,'Spatial relationships and numerical reasoning support circuit topology.','Electronics','Circuits'],
+ ['e3','Temporal / frontal',-.75,.27,.22,'Concept recall and reasoning support understanding electric fields.','Electronics','Capacitors'],
+ ['e4','Frontal / parietal',-.68,-.2,.48,'Planning and causal reasoning support switching circuits.','Electronics','Transistors'],
+ ['m1','Parietal',-.65,-.65,-.32,'Quantity and symbolic reasoning contribute to mathematics.','Mathematics','Maths'],
+ ['p1','Parietal / frontal',-.56,-.22,-.91,'Spatial and causal reasoning contribute to mechanics.','Physics','Physics'],
+ ['c1','Frontal',-.46,-.39,.94,'Working memory and planning contribute to programming.','Programming','Coding'],
+ ['g1','Frontal / parietal',-.57,.23,.82,'Measurement and evaluation combine numerical and executive skills.','Engineering','Engineering'],
+ ['mem','Medial temporal / frontal',-.59,.35,-.56,'Recall involves distributed memory networks including medial temporal and frontal regions.','Memory','Memory']
+];
+const connections=[
+ ['e1','e2','Voltage, current and resistance underpin circuit topology.'],
+ ['e1','e3','Voltage and resistance determine capacitor charging.'],
+ ['e2','e4','Circuit topology supports transistor switching.'],
+ ['e1','m1','Ohm’s law uses algebra.'],
+ ['p1','m1','Mechanics uses numerical relationships.'],
+ ['e1','c1','Python can calculate electrical quantities.'],
+ ['e4','c1','Logic and switching inform programming.'],
+ ['g1','e1','Measurement supports practical circuits.'],
+ ['g1','p1','Experimental measurement supports mechanics.'],
+ ['e3','mem','Retrieval practice supports conceptual recall.']
+];
+let angle=1.13,tilt=.09,selectedArea='All',selectedTopic=null,brainFrame=0,hitNodes=[];
+const memHist=()=>state.memory||(state.memory=[]);
+const areaFor=r=>AREAS.find(a=>a.name===r[6]);
+function evidence(r){return r[0]==='mem'?memHist():records(r[0])}
+function strength(r){let h=evidence(r);return h.length?h.reduce((a,x)=>a+(r[0]==='mem'?x.score:Number(x.ok)),0)/h.length:null}
+function areaTopics(name){return regions.filter(r=>name==='All'||r[6]===name)}
+function averagePerformance(rs){let attempts=0,sum=0;rs.forEach(r=>evidence(r).forEach(h=>{attempts++;sum+=r[0]==='mem'?h.score:Number(h.ok)}));return {attempts,score:attempts?Math.round(100*sum/attempts):null}}
+function selectArea(name,topic=null){selectedArea=name;selectedTopic=topic;refreshAtlasControls();showEvidence();drawBrain()}
+function selectTopic(id){const r=regions.find(x=>x[0]===id);if(r)selectArea(r[6],id)}
+function resetBrain(){angle=1.13;tilt=.09;const slider=document.getElementById('brainRotation');if(slider)slider.value=angle;drawBrain()}
+function requestBrain(){if(!brainFrame)brainFrame=requestAnimationFrame(()=>{brainFrame=0;drawBrain()})}
+function atlas(){
+ app.innerHTML=`<section class="atlas-section">
+ <div class="atlas-head"><div><h2>Neural atlas</h2><p class="muted">One connected map of your learning.</p></div><button class="reset-view" onclick="resetBrain()">Reset view</button></div>
+ <div id="areas" class="area-filter" aria-label="Learning area"></div>
+ <div class="atlas-layout">
+  <div class="brain-column"><div class="brain-stage"><canvas id="brain" width="920" height="590" aria-label="Interactive schematic brain with six colour-coded learning areas"></canvas><div class="brain-hint">Drag to rotate · Tap a node to explore</div></div>
+ <div class="rotate-control"><label for="brainRotation">Rotation</label><input id="brainRotation" type="range" min="-3.14" max="3.14" step=".02" value="${angle}" oninput="angle=+this.value;requestBrain()"></div>
+ <div class="atlas-key"><span><i class="key-node"></i> Concept</span><span><i class="key-link"></i> Learning relationship</span><span><i class="key-ring"></i> Practice score</span></div>
+ </div>
+ <aside id="evidence" class="atlas-evidence" aria-live="polite"></aside>
+ </div>
+ <p class="atlas-disclaimer">Illustrative learning network; not a brain scan or a measurement of your biological neural pathways. Colours identify learning areas, while rings show recorded practice performance.</p>
+ </section>`;
+ const c=document.getElementById('brain');let last=null,start=null,moved=false;
+ c.onpointerdown=e=>{if(e.pointerType==='mouse'&&e.button!==0)return;last=start=[e.clientX,e.clientY];moved=false;c.setPointerCapture(e.pointerId)};
+ c.onpointermove=e=>{if(!last)return;const dx=e.clientX-last[0],dy=e.clientY-last[1];if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)moved=true;if(moved){angle+=dx*.012;angle=Math.atan2(Math.sin(angle),Math.cos(angle));tilt=Math.max(-.9,Math.min(.9,tilt+dy*.009));document.getElementById('brainRotation').value=angle;requestBrain()}last=[e.clientX,e.clientY]};
+ c.onpointerup=e=>{if(last&&!moved){const rect=c.getBoundingClientRect(),x=(e.clientX-rect.left)*920/rect.width,y=(e.clientY-rect.top)*590/rect.height;let nearest=hitNodes.map(p=>({...p,d:Math.hypot(x-p.x,y-p.y)})).sort((a,b)=>a.d-b.d)[0];if(nearest&&nearest.d<Math.max(25,18*920/rect.width))selectTopic(nearest.id)}last=null;start=null};
+ c.onpointercancel=()=>{last=null;start=null};
+ refreshAtlasControls();showEvidence();drawBrain();
+}
+function refreshAtlasControls(){
+ const target=document.getElementById('areas');if(!target)return;
+ target.innerHTML=[{name:'All',color:'#cbdbe2',short:'All areas'},...AREAS].map(a=>`<button class="area-chip ${selectedArea===a.name?'active':''}" style="--area:${a.color}" aria-pressed="${selectedArea===a.name}" onclick="selectArea('${a.name}')"><i></i>${a.short}</button>`).join('');
+}
+function showEvidence(){
+ const target=document.getElementById('evidence');if(!target)return;
+ const rs=areaTopics(selectedArea),active=regions.find(r=>r[0]===selectedTopic),stats=averagePerformance(active?[active]:rs),area=AREAS.find(a=>a.name===selectedArea),col=area?.color||'#76efc3';
+ const topicTitle=r=>lessons.find(l=>l[0]===r[0])?.[2]||'Memory training';
+ const rows=rs.map(r=>{const score=strength(r),count=evidence(r).length;return `<button class="atlas-topic ${selectedTopic===r[0]?'chosen':''}" style="--area:${areaFor(r).color}" aria-pressed="${selectedTopic===r[0]}" onclick="selectTopic('${r[0]}')"><i></i><span>${esc(topicTitle(r))}<small>${count?count+(count===1?' attempt':' attempts'):'Not practised'}</small></span><b>${score===null?'—':Math.round(score*100)+'%'}</b></button>`}).join('');
+ const details=active? `<div class="topic-detail"><small>Learning connection</small><h3>${esc(topicTitle(active))}</h3><p>${esc(active[5])}</p><p class="muted">${esc(active[1])} networks · broad association only</p><button class="practice" onclick="${active[0]==='mem'?"go('Memory training')":"go('Lessons','"+active[0]+"')"}">Practise this skill</button></div>` : '';
+ target.innerHTML=`<div class="atlas-summary" style="--area:${col}"><small>${selectedArea==='All'?'ALL LEARNING AREAS':active?'SELECTED CONCEPT':'SELECTED AREA'}</small><h3>${selectedArea==='All'?'Your knowledge map':active?esc(topicTitle(active)):selectedArea}</h3><div class="atlas-stat"><strong>${stats.score===null?'—':stats.score+'%'}</strong><span>${stats.attempts} recorded ${stats.attempts===1?'attempt':'attempts'}<small>Observed practice performance</small></span></div><div class="atlas-progress"><i style="width:${stats.score||0}%"></i></div></div><div class="topic-list">${rows}</div>${details}`;
+}
+// Render a single folded cerebral envelope with two hemispheres, posterior
+// cerebellum and brainstem, using a lightweight local Canvas 3D renderer.
+const brainMesh=[];
+function meshPoint(surface,u,v){return surface(u,v)}
+function addSurface(surface,rows,cols,kind){
+ const points=[];
+ for(let i=0;i<=rows;i++){let row=[];for(let j=0;j<=cols;j++)row.push(meshPoint(surface,i*Math.PI/rows,j*2*Math.PI/cols));points.push(row)}
+ for(let i=0;i<rows;i++)for(let j=0;j<cols;j++){
+  const a=points[i][j],b=points[i+1][j],c=points[i+1][j+1],d=points[i][j+1];
+  const center=[0,1,2].map(k=>(a[k]+b[k]+c[k]+d[k])/4);
+  const ab=b.map((v,k)=>v-a[k]),ad=d.map((v,k)=>v-a[k]);
+  let n=[ab[1]*ad[2]-ab[2]*ad[1],ab[2]*ad[0]-ab[0]*ad[2],ab[0]*ad[1]-ab[1]*ad[0]];
+  let length=Math.hypot(...n)||1;n=n.map(v=>v/length);
+  // Flip normal on inverted hemisphere/cap faces.
+  const inner=kind==='left'?[-.42,-.12,0]:kind==='right'?[.42,-.12,0]:kind==='cerebellum'?[0,.53,-.82]:[0,.76,-.32];
+  if(n.reduce((sum,v,k)=>sum+v*(center[k]-inner[k]),0)<0)n=n.map(v=>-v);
+  brainMesh.push({p:[a,b,c,d],center,n,kind})
+ }
+}
+function cortex(side,u,v){
+ const z0=Math.cos(u),s=Math.sin(u),cv=Math.cos(v),sv=Math.sin(v);
+ // The outline is taller toward the frontal/parietal part, narrower
+ // posteriorly, with temporal lobes curving into the lower front.
+ const z=1.35*z0,posterior=1-.12*Math.max(0,-z0),front=1+.05*Math.max(0,z0);
+ const grooves=Math.sin(25*u+3.1*Math.sin(v*3)+2*Math.cos(u*6))+.65*Math.sin(18*v+3*Math.sin(u*5)+1.2*Math.cos(v*5));
+ const fold=1+.025*grooves;
+ const x=side*Math.max(.028,.405+.46*s*cv*posterior*fold);
+ let y=-.13+.79*s*sv*posterior*front*fold;
+ if(sv>0)y+=.12*Math.max(0,z0+.15)*s*sv*Math.max(0,cv+.2);
+ y+=.10*Math.max(0,-z0)*s;
+ return [x,y,z+.010*s*Math.sin(18*v+u*8)];
+}
+function cerebellum(u,v){
+ const s=Math.sin(u),cv=Math.cos(v),sv=Math.sin(v),fl=1+.055*Math.cos(25*u+1.6*Math.sin(v*3));
+ return [.56*s*cv*fl,.52+.36*s*sv*fl,-.82+.49*Math.cos(u)];
+}
+function stem(u,v){const s=Math.sin(u);return [.15*s*Math.cos(v),.70+.36*Math.cos(u),-.34+.15*s*Math.sin(v)+.08*Math.cos(u)]}
+function buildBrainMesh(){
+ if(brainMesh.length)return;
+ addSurface((u,v)=>cortex(-1,u,v),76,100,'left');addSurface((u,v)=>cortex(1,u,v),76,100,'right');
+ addSurface(cerebellum,46,64,'cerebellum');addSurface(stem,30,42,'stem');
+}
+function drawBrain(){
+ const c=document.getElementById('brain');if(!c)return;buildBrainMesh();
+ const rect=c.getBoundingClientRect(),dpr=Math.min(window.devicePixelRatio||1,2);
+ const w=Math.max(1,Math.round(rect.width*dpr)),h=Math.max(1,Math.round(rect.height*dpr));
+ if(c.width!==w||c.height!==h){c.width=w;c.height=h}
+ const g=c.getContext('2d');g.setTransform(w/920,0,0,h/590,0,0);
+ const W=920,H=590;g.clearRect(0,0,W,H);
+ const gradient=g.createRadialGradient(460,250,15,460,275,510);gradient.addColorStop(0,'#14293d');gradient.addColorStop(.69,'#091827');gradient.addColorStop(1,'#060e18');g.fillStyle=gradient;g.fillRect(0,0,W,H);
+ // Understated reference rings give rotation a spatial frame.
+ g.strokeStyle='#20394c';g.lineWidth=.9;g.globalAlpha=.4;for(let r of [166,225,300]){g.beginPath();g.ellipse(460,270,r,r*.74,0,0,Math.PI*2);g.stroke()}g.globalAlpha=1;
+ const ca=Math.cos(angle),sa=Math.sin(angle),ct=Math.cos(tilt),st=Math.sin(tilt);
+ function rotate(p){const [x,y,z]=p,X=x*ca+z*sa,Z=z*ca-x*sa;return [X,y*ct-Z*st,y*st+Z*ct]}
+ function proj(p){const [X,Y,Z]=rotate(p),k=235/(1-Z*.075);return [460+X*k,257+Y*k,Z]}
+ const faces=brainMesh.map(f=>({f,n:rotate(f.n)})).filter(a=>a.n[2]>-.08).map(({f,n})=>{const p=f.p.map(proj);return {f,n,p,z:p.reduce((a,b)=>a+b[2],0)/4}}).sort((a,b)=>a.z-b.z);
+ for(const {f,n,p} of faces){
+  const diff=Math.max(0,(-.32*n[0]-.72*n[1]+.63*n[2])),shade=.48+.52*diff;
+  let base=f.kind==='stem'?[116,128,146]:f.kind==='cerebellum'?[107,130,148]:[111,141,164];
+  const ribs=f.kind==='cerebellum'?2*Math.sin(f.center[2]*72):1.5*Math.sin(f.center[2]*27+f.center[1]*21);
+  const rgb=base.map(v=>Math.round(v*shade+ribs));
+  const fill=`rgb(${rgb.join(',')})`;
+  g.beginPath();g.moveTo(p[0][0],p[0][1]);for(let j=1;j<4;j++)g.lineTo(p[j][0],p[j][1]);g.closePath();g.fillStyle=fill;g.strokeStyle=fill;g.lineWidth=.7;g.fill();g.stroke();
+ }
+ // Delicate, irregular sulcal curves follow the rotating surface rather
+ // than forming lines on a separate flat illustration.
+ function surfaceGroove(side,index,branch=false){
+  const pts=[],start=-1.37+((index*7)%5)*.12,span=1.75+((index*3)%6)*.17;
+  for(let k=0;k<=44;k++){
+   const t=k/44,v=start+t*span;
+   let u=.35+index*.165+.080*Math.sin(t*9+index*.88)+.045*Math.sin(t*19+index*.71);
+   if(branch){if(t<.43||t>.78)continue;u+=.10*Math.sin((t-.43)/.35*Math.PI*.8)}
+   const pt=cortex(side,u,v),outward=[pt[0]-side*.405,(pt[1]+.13)*.89,pt[2]*.46],facing=rotate(outward)[2];
+   pts.push(facing>.10?proj(pt):null);
+  }
+  let path=false;g.beginPath();for(const pt of pts){if(!pt){path=false;continue}if(!path){g.moveTo(pt[0],pt[1]);path=true}else g.lineTo(pt[0],pt[1])}
+  g.lineCap='round';g.lineJoin='round';g.strokeStyle='rgba(17,32,45,.48)';g.lineWidth=branch?1.5:2.6;g.stroke();
+  g.save();g.translate(-.65,-.7);g.strokeStyle='rgba(184,209,225,.14)';g.lineWidth=.65;g.stroke();g.restore();g.lineCap='butt';
+ }
+ for(const side of [-1,1])for(let i=0;i<15;i++){surfaceGroove(side,i);if(i%3===1)surfaceGroove(side,i,true)}
+ // Draw all pathways on the same brain. Colours encode subject, not
+ // mastery. Selecting an area highlights it without removing the others.
+ const positions=new Map(regions.map(r=>[r[0],proj(r.slice(2,5))]));
+ const isActive=r=>selectedArea==='All'||r[6]===selectedArea;
+ // A soft coloured region glow helps distinguish the learning areas even
+ // when the smaller concept branches are viewed on a phone.
+ for(const r of regions){
+  const p=positions.get(r[0]),active=isActive(r),col=areaFor(r).color;
+  const radius=active&&selectedArea!=='All'?47:35,glow=g.createRadialGradient(p[0],p[1],2,p[0],p[1],radius);
+  glow.addColorStop(0,col+(active?(selectedArea==='All'?'35':'66'):'08'));
+  glow.addColorStop(1,col+'00');g.fillStyle=glow;g.beginPath();g.arc(p[0],p[1],radius,0,Math.PI*2);g.fill();
+ }
+ const strong=r=>selectedTopic===r[0];
+ function strokePath(a,b,color,alpha,width,bend=0){g.globalAlpha=alpha;g.strokeStyle=color;g.lineWidth=width;g.beginPath();g.moveTo(a[0],a[1]);g.quadraticCurveTo((a[0]+b[0])/2+bend,(a[1]+b[1])/2-bend,b[0],b[1]);g.stroke()}
+ for(const [from,to] of connections){const r=regions.find(x=>x[0]===from),s=regions.find(x=>x[0]===to),a=positions.get(from),b=positions.get(to),active=isActive(r)||isActive(s);const color=areaFor(r).color;
+  strokePath(a,b,color,selectedArea==='All'?.55:active?.72:.10,selectedArea!=='All'&&active?2.1:1.2,10);
+ }
+ for(const r of regions){
+  const p=positions.get(r[0]),col=areaFor(r).color,active=isActive(r),single=strong(r),alpha=active?(selectedArea==='All'?.84:1):.20;
+  // Small branching constellations trace learning relationships; they
+  // intentionally stay schematic, not anatomically assigned synapses.
+  const seed=r[0].charCodeAt(0)+r[0].charCodeAt(r[0].length-1);
+  let children=[];
+  for(let j=0;j<5;j++){const theta=j*2.399+seed*.14,dist=.105+(j%3)*.035;
+   children.push(proj([r[2]+.035*Math.cos(theta*2),r[3]+dist*Math.sin(theta),r[4]+dist*Math.cos(theta)]))}
+  g.shadowColor=col;g.shadowBlur=active&&selectedArea!=='All'?8:0;
+  for(let j=0;j<children.length;j++){const q=children[j],previous=j>2?children[j-2]:p;strokePath(previous,q,col,alpha*.78,active?1.5:.7,4+j%3);g.globalAlpha=alpha;g.fillStyle=col;g.beginPath();g.arc(q[0],q[1],active?2.8:1.7,0,Math.PI*2);g.fill()}
+  g.shadowBlur=0;
+ }
+ hitNodes=[];const labelCandidates=[];
+ for(const r of regions){const p=positions.get(r[0]),col=areaFor(r).color,active=isActive(r),single=strong(r),score=strength(r);
+  g.globalAlpha=active?1:.28;g.shadowColor=col;g.shadowBlur=active?(single?24:selectedArea==='All'?8:18):0;
+  g.fillStyle='#0a1724';g.strokeStyle=col;g.lineWidth=single?3.7:2.1;g.beginPath();g.arc(p[0],p[1],single?10:7,0,Math.PI*2);g.fill();g.stroke();
+  g.shadowBlur=0;g.fillStyle=col;g.beginPath();g.arc(p[0],p[1],single?4.2:3.1,0,Math.PI*2);g.fill();
+  if(score!==null){g.strokeStyle=col;g.lineWidth=2;g.beginPath();g.arc(p[0],p[1],single?15:11,-Math.PI/2,-Math.PI/2+2*Math.PI*score);g.stroke()}
+  hitNodes.push({id:r[0],x:p[0],y:p[1]});
+  if(r[0]!=='e2'&&r[0]!=='e3'&&r[0]!=='e4'||selectedArea==='Electronics'||single)labelCandidates.push({r,p,col,active,single})
+ }
+ g.globalAlpha=1;
+ // Avoid colliding labels even as the user rotates the mesh.
+ const labels=[];labelCandidates.sort((a,b)=>Number(b.single)-Number(a.single)||Number(b.active)-Number(a.active));
+ const fontSize=rect.width<530?22:17;g.font=`600 ${fontSize}px system-ui`;g.textBaseline='middle';
+ for(const {r,p,col,active,single} of labelCandidates){
+  const text=selectedArea==='All'&&r[0]==='e1'?'Electronics':r[7],ww=g.measureText(text).width+16,hh=fontSize+9,tries=[[14,-34],[14,13],[-ww-14,-33],[-ww-14,12],[-ww/2,-hh-30],[-ww/2,27]];
+  let box;for(const [dx,dy] of tries){let x=p[0]+dx,y=p[1]+dy;const b={x,y,w:ww,h:hh};if(x<12||x+ww>908||y<12||y+hh>555||labels.some(o=>x<o.x+o.w+5&&x+ww+5>o.x&&y<o.y+o.h+4&&y+hh+4>o.y))continue;box=b;break}
+  if(!box)continue;labels.push(box);g.globalAlpha=active?1:.37;
+  g.strokeStyle=col;g.lineWidth=1;g.beginPath();g.moveTo(p[0],p[1]);g.lineTo(Math.max(box.x,Math.min(box.x+box.w,p[0])),Math.max(box.y,Math.min(box.y+box.h,p[1])));g.stroke();
+  g.fillStyle='#0a1724';g.beginPath();g.roundRect(box.x,box.y,box.w,box.h,6);g.fill();g.strokeStyle=col;g.lineWidth=single?1.8:.9;g.stroke();g.fillStyle=col;g.fillText(text,box.x+8,box.y+box.h/2);
+ }
+ g.globalAlpha=1;g.fillStyle='#829cb0';g.font='13px system-ui';g.fillText('SCHEMATIC · 6 LEARNING AREAS',20,568);
+}
+window.addEventListener('resize',()=>{if(page==='Knowledge map')requestBrain()});
+let memoryRound=null,memTimer=null;function memoryPage(){clearTimeout(memTimer);memoryRound=null;let h=memHist();app.innerHTML=`<section><h2>Memory laboratory</h2><p>Practise recall, working memory and associations. Results measure performance on these exercises only.</p><div class="grid"><button onclick="beginMemory('digits')">Digit span</button><button onclick="beginMemory('words')">Word recall</button><button onclick="beginMemory('pairs')">Paired associations</button><button onclick="beginMemory('reverse')">Reverse digit span</button></div><div id="memoryTask"></div><h3>Recent results</h3>${h.slice(-12).reverse().map(x=>`<p>${esc(x.mode)} · ${Math.round(x.score*100)}% · level ${x.level} · ${new Date(x.at).toLocaleDateString()}</p>`).join('')||'No memory trials yet.'}</section>`}
+function beginMemory(mode){clearTimeout(memTimer);let h=memHist().filter(x=>x.mode===mode),last=h.at(-1),level=last?Math.max(3,Math.min(10,last.level+(last.score===1?1:last.score<.5?-1:0))):3;let words=['orbit','copper','river','lens','forest','motor','cloud','stone','glass','planet','bridge','leaf','magnet','ocean','gear','flame','comet','clock','silver','wave'];let shuffled=[...words].sort(()=>Math.random()-.5);let items=mode==='digits'||mode==='reverse'?Array.from({length:level},()=>String(Math.floor(Math.random()*10))):shuffled.slice(0,level);let answers=mode==='reverse'?[...items].reverse():mode==='pairs'?shuffled.slice(level,level*2):items;memoryRound={mode,level,items,answers};let d=document.getElementById('memoryTask');d.innerHTML=`<div class="panel"><h3>Memorise</h3><p class="score">${mode==='pairs'?items.map((w,i)=>w+' → '+answers[i]).join('<br>'):items.join(' · ')}</p><button onclick="recallMemory()">Ready to recall</button><p>Automatically hides after ${level*3} seconds.</p></div>`;memTimer=setTimeout(recallMemory,level*3000)}
+function recallMemory(){clearTimeout(memTimer);if(page!=='Memory training'||!memoryRound)return;let r=memoryRound;document.getElementById('memoryTask').innerHTML=`<div class="panel"><h3>Recall without looking</h3><p>${r.mode==='reverse'?'Enter digits in reverse order.':r.mode==='words'?'Enter remembered words in any order.':r.mode==='pairs'?'Enter matching words in the order shown: '+r.items.join(', '):'Enter digits in original order.'}</p><input id="recall" autocomplete="off" placeholder="Separate answers with spaces"><button onclick="scoreMemory()">Check recall</button></div>`}
+function scoreMemory(){let r=memoryRound;if(!r)return;let raw=document.getElementById('recall').value.trim().toLowerCase(),a=(r.mode==='digits'||r.mode==='reverse')?raw.replace(/\s+/g,'').split(''):raw.split(/[\s,]+/);let n=r.mode==='words'?r.answers.filter(x=>a.includes(x)).length:r.answers.filter((x,i)=>a[i]===x).length;let score=n/r.level;memHist().push({mode:r.mode,level:r.level,score,at:Date.now()});save();memoryRound=null;document.getElementById('memoryTask').innerHTML=`<div class="panel"><h3>${n}/${r.level} recalled</h3><p>Expected: ${r.answers.join(' · ')}</p><button onclick="beginMemory('${r.mode}')">Next trial</button> <button onclick="memoryPage()">View history</button></div>`}
+render();</script></html>

@@ -1,0 +1,13 @@
+{
+  "id": "neuromap",
+  "name": "ZSS NeuroMap",
+  "version": "1.3.0",
+  "entrypoint": "module.py",
+  "class": "Module",
+  "description": "Offline learning and memory-training application with a unified interactive brain map, lessons, practice, circuit simulator and private local progress.",
+  "ui": {
+    "enabled": true,
+    "title": "NeuroMap",
+    "default_placement": "sidebar"
+  }
+}
