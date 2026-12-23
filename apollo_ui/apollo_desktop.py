@@ -17,7 +17,7 @@ from apollo_sidebar_button import SidebarButton
 from apollo_desktop_widgets import WidgetPreferences, ChatWidget, ClockWidget, WIDGET_STYLE
 
 CORE_GROUPS = {
-    "Chat": "Everyday", "Medical": "Everyday", "Train": "Memory & Learning",
+    "Speak": "Everyday", "Chat": "Everyday", "Medical": "Everyday", "Train": "Memory & Learning",
     "Web": "Memory & Learning", "Coding": "Coding", "Memory": "Memory & Learning",
     "Modules": "System", "System": "System", "Settings": "System", "Gateway": "System",
 }
@@ -43,6 +43,9 @@ def desktop_entries(catalog):
             key = app["target"]
             group = CORE_GROUPS.get(key, "Everyday")
         rows.append(dict(app, key=key, group=group))
+    if not any(row["key"] == "Speak" for row in rows):
+        rows.append(dict(key="Speak", title="Speak", group="Everyday", kind="core",
+                         available=True, description="Open Apollo's full-screen voice and conversation view."))
     if not any(row["key"] == "Hub" for row in rows):
         rows.append(dict(key="Hub", title="Home Dashboard", group="Everyday", kind="core",
                          available=True, description="Open your personalised Apollo dashboard and live overview."))
@@ -263,7 +266,7 @@ class DesktopPage(QWidget):
         buttons = QHBoxLayout()
         self.open_button = QPushButton("Open")
         self.open_button.setObjectName("primaryAction")
-        self.pin_button = QPushButton("Pin sidebar")
+        self.pin_button = QPushButton("Pin to taskbar")
         self.desktop_pin_button = QPushButton("Add to desktop")
         self.manage_button = QPushButton("Modules")
         self.refresh_button = QPushButton("Refresh")
@@ -410,7 +413,7 @@ class DesktopPage(QWidget):
 
     def _reset_layout(self):
         if QMessageBox.question(self, "Reset desktop layout",
-                "Restore the original shortcut positions? Installed apps and sidebar shortcuts will not change.",
+                "Restore the original shortcut positions? Installed apps and taskbar pins will not change.",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         try:
@@ -510,19 +513,19 @@ class DesktopPage(QWidget):
         row = self._selected()
         self.open_button.setEnabled(bool(row))
         self.desktop_pin_button.setEnabled(bool(row))
-        self.pin_button.setEnabled(bool(row and row.get("available") and row["key"] not in ("Settings", "Hub")))
+        self.pin_button.setEnabled(bool(row and row.get("available") and row["key"] not in ("Settings", "Hub", "Speak")))
         if not row:
             self.title.setText("Select an application")
             self.open_button.setText("Open")
             self.description.setText("Double-click an application to open it.")
-            self.pin_button.setText("Pin sidebar")
+            self.pin_button.setText("Pin to taskbar")
             self.desktop_pin_button.setText("Add to desktop")
             return
         self.title.setText(row["title"])
         status = "Ready" if row.get("available") else "Unavailable — inspect in Modules"
         self.description.setText(f"{row['group']}  ·  {status}\n{row.get('description', '')}")
         self.open_button.setText("Open" if row.get("available") else "Inspect in Modules")
-        self.pin_button.setText("Unpin sidebar" if self._is_pinned(row["key"]) else "Pin sidebar")
+        self.pin_button.setText("Unpin from taskbar" if self._is_pinned(row["key"]) else "Pin to taskbar")
         self.desktop_pin_button.setText("Remove from desktop" if row["key"] in self.layout_store.positions()
                                         else "Add to desktop")
 
@@ -533,7 +536,7 @@ class DesktopPage(QWidget):
 
     def _pin(self):
         row = self._selected()
-        if row and row.get("available"):
+        if row and row.get("available") and row["key"] not in ("Settings", "Hub", "Speak"):
             self.pin_requested.emit(row["key"])
             self._render()
 
@@ -610,9 +613,11 @@ class DesktopTaskbar(QFrame):
         self.tasks_scroll.setWidget(self.tasks_host)
         self.dock_layout.addWidget(self.tasks_scroll, 1)
 
-        self.favourites = QPushButton("Shortcuts")
-        self.favourites.setCheckable(True)
-        self.favourites.clicked.connect(self.favourites_requested.emit)
+        self.favourites = QPushButton("Pinned apps")
+        self.favourites.setToolTip("Open your pinned applications without leaving the desktop.")
+        self.favourites_menu = QMenu(self.favourites)
+        self.favourites_menu.aboutToShow.connect(self.favourites_requested.emit)
+        self.favourites.setMenu(self.favourites_menu)
         self.dock_layout.addWidget(self.favourites)
         self.fullscreen = QPushButton("Full screen")
         self.fullscreen.setToolTip("Toggle fullscreen workspace (F11). Escape exits fullscreen.")

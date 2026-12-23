@@ -20,6 +20,9 @@ from apollo_desktop_dock import DesktopDockHost
 from apollo_desktop_widgets import WidgetPreferences
 from apollo_desktop_board import CELL
 from apollo_core_activity import CoreActivity, resolve_activity
+from apollo_home_core import ApolloSpeakCore
+from apollo_sidebar_button import SidebarButton
+from apollo_sidebar import SidebarLayoutStore
 
 CATALOG = [
     {"kind": "module", "module_id": "project_studio", "title": "Project Studio",
@@ -51,6 +54,7 @@ class DesktopTests(unittest.TestCase):
     def test_catalog_search_and_categories(self):
         rows = desktop_entries(CATALOG)
         self.assertIn("Gateway", [r["key"] for r in rows])
+        self.assertIn("Speak", [r["key"] for r in rows])
         self.assertIn("Hub", [r["key"] for r in rows])
         self.assertEqual([r["key"] for r in matching_entries(rows, "research evidence")],
                          ["module::learning_missions"])
@@ -166,7 +170,12 @@ class DesktopTests(unittest.TestCase):
         page.show()
         speaking = CoreActivity("speaking", "Speaking", "Voice playback", .8, True)
         page.set_activity(speaking)
-        QTest.qWait(180)
+        # Software painting under offscreen CI can delay the first timer tick.
+        # Wait for the real observed animation instead of a fixed frame count.
+        for _ in range(25):
+            QTest.qWait(80)
+            if page.wallpaper._level > 0:
+                break
         self.assertEqual(page.wallpaper.activity, speaking)
         self.assertEqual(page.activity_label.text(), "Apollo · Speaking")
         self.assertGreater(page.wallpaper._level, 0)
@@ -413,33 +422,136 @@ class DesktopTests(unittest.TestCase):
         widget.refresh()
         self.assertIn("Temporary chat", widget.status.text())
 
-    def test_fullscreen_enters_workspace_keeps_preference_and_restores_speak(self):
-        state = {"full": False}
+    def test_speak_is_fullscreen_regardless_of_desktop_preference(self):
+        state = {"full": False, "page": "Apps"}
         host = SimpleNamespace(_startup_centre_pending=False, _desktop_fullscreen_preferred=True,
-            _current_page_key=lambda: "Apps", isFullScreen=lambda: state["full"],
+            _current_page_key=lambda: state["page"], isFullScreen=lambda: state["full"],
             _set_speak_fullscreen=lambda enabled: state.update(full=enabled),
-            _queue_ui_state_save=Mock())
+            _queue_ui_state_save=Mock(), switch_page=Mock())
         apply = window_method("_apply_desktop_fullscreen")
         toggle = window_method("_toggle_desktop_fullscreen")
-        apply(host, "Apps", "Speak")
+        apply(host, "Apps")
         self.assertTrue(state["full"])
-        apply(host, "Gateway", "Apps")
+        apply(host, "Speak", "Apps")
+        self.assertTrue(state["full"])
+        apply(host, "Apps", "Speak")
         self.assertTrue(state["full"])
         toggle(host)
         self.assertFalse(state["full"])
         self.assertFalse(host._desktop_fullscreen_preferred)
-        apply(host, "Apps", "Gateway")
+        apply(host, "Speak", "Apps")
+        self.assertTrue(state["full"])
+        self.assertFalse(host._desktop_fullscreen_preferred)
+        state["page"] = "Speak"
+        window_method("_exit_speak_fullscreen")(host)
+        host.switch_page.assert_called_once_with("Apps")
+        self.assertFalse(host._desktop_fullscreen_preferred)
+        state["page"] = "Apps"
+        apply(host, "Apps", "Speak")
         self.assertFalse(state["full"])
         toggle(host)
-        self.assertTrue(state["full"])
-        apply(host, "Speak", "Apps")
-        self.assertFalse(state["full"])
-        self.assertTrue(host._desktop_fullscreen_preferred)
-        apply(host, "Apps", "Speak")
         self.assertTrue(state["full"])
         window_method("_exit_speak_fullscreen")(host)
         self.assertFalse(state["full"])
         self.assertFalse(host._desktop_fullscreen_preferred)
+
+    def test_live_speak_view_back_button_and_borderless_desktop_shell(self):
+        host = QMainWindow()
+        self.addCleanup(host.close)
+        central = QWidget()
+        host.setCentralWidget(central)
+        layout = QVBoxLayout(central)
+        layout.setContentsMargins(0,0,0,0)
+        dock = DesktopDockHost()
+        layout.addWidget(dock)
+        content = QWidget()
+        host.workspace_content_layout = QVBoxLayout(content)
+        host.stack = QStackedWidget()
+        host.workspace_content_layout.addWidget(host.stack)
+        desktop = host.desktop_page = DesktopPage(lambda _: False)
+        desktop.show_desktop()
+        speak = ApolloSpeakCore()
+        host.stack.addWidget(desktop)
+        host.stack.addWidget(speak)
+        host.desktop_taskbar = DesktopTaskbar()
+        dock.attach(content, host.desktop_taskbar)
+        host.desktop_dock_host = dock
+        host.pages = {"Apps": desktop, "Speak": speak}
+        host.sidebar_default_labels = {}
+        host.sidebar_state = SimpleNamespace(display_label=lambda key, default: default)
+        host._sync_workspace_statusbar = Mock()
+        host._startup_centre_pending = False
+        host._desktop_fullscreen_preferred = False
+        host._speak_was_maximized = False
+        state = {"page": "Apps"}
+        host._current_page_key = lambda: state["page"]
+        sync = window_method("_sync_desktop_chrome")
+        host._sync_speak_fullscreen_chrome = lambda: sync(host, state["page"])
+        host._set_speak_fullscreen = lambda enabled: window_method("_set_speak_fullscreen")(host, enabled)
+        def switch(name):
+            previous = state["page"]
+            state["page"] = name
+            host.stack.setCurrentWidget(host.pages[name])
+            sync(host, name)
+            window_method("_apply_desktop_fullscreen")(host, name, previous)
+        speak.desktop_requested.connect(lambda: switch("Apps"))
+        host.resize(1000, 700)
+        host.show()
+        self.app.processEvents()
+        switch("Speak")
+        self.app.processEvents()
+        self.assertTrue(host.isFullScreen())
+        self.assertTrue(speak.back_to_desktop.isVisible())
+        self.assertFalse(dock.active)
+        self.assertTrue(host.desktop_taskbar.isHidden())
+        self.assertEqual(host.workspace_content_layout.contentsMargins().left(), 0)
+        self.assertIn("Back to Desktop", speak.back_to_desktop.text())
+        speak.draft.setPlainText("Do not lose this conversation draft.")
+        QTest.mouseClick(speak.back_to_desktop, Qt.LeftButton)
+        self.app.processEvents()
+        self.assertFalse(host.isFullScreen())
+        self.assertTrue(dock.active)
+        self.assertIs(host.stack.currentWidget(), desktop)
+        self.assertEqual(speak.draft.toPlainText(), "Do not lose this conversation draft.")
+        # Fullscreen desktop preference stays fullscreen through the round trip.
+        host._desktop_fullscreen_preferred = True
+        switch("Apps")
+        switch("Speak")
+        self.app.processEvents()
+        QTest.mouseClick(speak.back_to_desktop, Qt.LeftButton)
+        self.app.processEvents()
+        self.assertTrue(host.isFullScreen())
+        self.assertIs(host.stack.currentWidget(), desktop)
+
+    def test_pinned_app_menu_uses_saved_labels_and_never_opens_sidebar(self):
+        with TemporaryDirectory() as directory:
+            parent = QWidget()
+            self.addCleanup(parent.close)
+            host = SimpleNamespace(switch_page=Mock())
+            window_method("_build_shortcut_registry", QWidget=QWidget, SidebarButton=SidebarButton)(host, parent)
+            self.assertTrue(host.shortcut_registry.isHidden())
+            host.sidebar_state = SidebarLayoutStore(Path(directory))
+            host.sidebar_state.apply(["Gateway", "Chat"], ["Chat"], {"Gateway": "Model control"})
+            host.desktop_taskbar = DesktopTaskbar(parent)
+            host._activate_desktop_key = Mock()
+            host._show_desktop_catalog = Mock()
+            host.open_sidebar_manager = Mock()
+            window_method("_populate_desktop_shortcuts")(host)
+            actions = host.desktop_taskbar.favourites_menu.actions()
+            titles = [action.text() for action in actions]
+            self.assertIn("Model control", titles)
+            self.assertNotIn("Chat", titles)
+            self.assertIn("All applications", titles)
+            self.assertIn("Manage pinned apps", titles)
+            next(action for action in actions if action.text() == "Model control").trigger()
+            host._activate_desktop_key.assert_called_once_with("Gateway")
+            self.assertTrue(host.shortcut_registry.isHidden())
+
+    def test_legacy_speak_state_starts_on_desktop(self):
+        host = SimpleNamespace(ui_state={"version": 2, "current_page": "Speak"},
+                               pages={"Apps": object(), "Speak": object()}, switch_page=Mock())
+        window_method("_restore_ui_state")(host)
+        host.switch_page.assert_called_once_with("Apps")
 
     def test_real_qt_window_enters_and_exits_fullscreen(self):
         host = QMainWindow()

@@ -246,7 +246,7 @@ class ApolloHomeCore(QFrame):
 
 class ApolloSpeakCore(ApolloHomeCore):
     """Full-content voice view using the existing core, not a new voice engine."""
-    fullscreen_requested = Signal()
+    desktop_requested = Signal()
     wake_changed = Signal(bool)
     send_requested = Signal()
 
@@ -260,10 +260,14 @@ class ApolloSpeakCore(ApolloHomeCore):
         self.canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         layout = self.layout()
-        self.fullscreen = QPushButton("Full screen")
-        self.fullscreen.setToolTip("Toggle true full screen (F11). Escape exits full screen.")
-        self.fullscreen.clicked.connect(self.fullscreen_requested)
-        layout.itemAt(0).layout().addWidget(self.fullscreen)
+        # The visible chrome belongs exclusively to the immersive Speak view.
+        self.setStyleSheet(self.styleSheet().replace(
+            "border:1px solid #183b26; border-radius:16px;", "border:0; border-radius:0;"))
+        self.back_to_desktop = QPushButton("←  Back to Desktop")
+        self.back_to_desktop.setAccessibleName("Back to Desktop")
+        self.back_to_desktop.setToolTip("Return to your desktop (Esc or F11).")
+        self.back_to_desktop.clicked.connect(self.desktop_requested)
+        layout.itemAt(0).layout().addWidget(self.back_to_desktop)
 
         # This is a view of the active Chat draft, not another chat session.
         draft_row = QHBoxLayout()
@@ -293,9 +297,6 @@ class ApolloSpeakCore(ApolloHomeCore):
     def heightForWidth(self, width):
         layout = self.layout()
         return max(self.minimumSizeHint().height(), layout.minimumHeightForWidth(width))
-
-    def set_fullscreen(self, enabled):
-        self.fullscreen.setText("Exit full screen" if enabled else "Full screen")
 
     def set_wake_status(self, enabled, name, status, available):
         previous = self.wake.blockSignals(True)

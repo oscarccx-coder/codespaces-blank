@@ -11,7 +11,7 @@ _KEY = re.compile(r"^(?:[A-Za-z][A-Za-z0-9_-]{0,79}|module::[A-Za-z0-9_-]{1,80})
 DEFAULT_POSITIONS = {
     "Hub": (0, 0), "Chat": (0, 1), "Coding": (0, 2), "Gateway": (1, 2),
     "module::file_manager": (1, 0), "module::mission_control": (1, 1),
-    "Settings": (2, 0), "Modules": (2, 1),
+    "Settings": (2, 0), "Modules": (2, 1), "Speak": (3, 0),
 }
 
 
