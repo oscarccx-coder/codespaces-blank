@@ -934,6 +934,7 @@ class ChatWorkspace(QWidget):
         client = OllamaClient(config["ollama_url"], self.models.currentText().strip() or config["model"],
             config.get("temperature", 0.65), config.get("num_ctx", 8192), config.get("num_batch", 256), config.get("keep_alive", "5m"))
         client.strict_model = True
+        client.inference_source = "chat-speak"
         self.turn_client = client
         self.current_text = ""; self.rendered_stream = ""; self.activities = []
         if self.mode.currentText() == 'Auto':

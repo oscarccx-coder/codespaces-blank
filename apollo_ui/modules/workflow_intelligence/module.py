@@ -24,7 +24,7 @@ class Module:
         if not MODEL_LOCK.acquire(blocking=False): raise RuntimeError('Local Foundry/workflow model is busy; resume after it finishes.')
         timeout=None
         try:
-            client=OllamaClient(url,config['model'],0.2,min(int(config.get('num_ctx',8192)),8192),config.get('num_batch',256),config.get('keep_alive','5m')); client.strict_model=True
+            client=OllamaClient(url,config['model'],0.2,min(int(config.get('num_ctx',8192)),8192),config.get('num_batch',256),config.get('keep_alive','5m')); client.strict_model=True; client.inference_source="workflow-reasoning"
             if sum(len(str(m.get('content',''))) for m in messages)>max(6000,client.num_ctx*3): raise ValueError('Workflow context exceeds the selected model budget; narrow the topic or increase configured context.')
             timeout=threading.Timer(90,client.cancel_generation); timeout.daemon=True; timeout.start()
             answer=str((client.chat_once(messages).get('message') or {}).get('content') or '')

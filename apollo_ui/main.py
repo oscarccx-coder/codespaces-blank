@@ -670,6 +670,9 @@ class ApolloWindow(QMainWindow):
         # Apollo 7.5 shared runtime: permission gate, action/event bus, blackboard,
         # task journal, notifications and recovery state.
         self.runtime = ApolloRuntime(BASE_DIR)
+        from apollo_cognitive_core import install_process_core
+        self.runtime.cognition.trusted_endpoint = lambda: self.config.get("ollama_url", "")
+        install_process_core(self.runtime.cognition)
 
         # Plug-in architecture: every subfolder under modules/ can add features.
         self.module_manager = ModuleManager(
