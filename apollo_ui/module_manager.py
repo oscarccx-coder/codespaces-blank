@@ -36,6 +36,9 @@ def _hidden_subprocess_kwargs():
     return kwargs
 
 
+from apollo_cognitive_core import owner_only
+
+
 class ModuleLoadError(RuntimeError):
     pass
 
@@ -992,6 +995,8 @@ class ModuleManager:
                 if not record["enabled"] or record["instance"] is None:
                     continue
                 for tool in record["tools"]:
+                    if owner_only(f"{module_id}__{tool['name']}"):
+                        continue
                     lines.append(
                         f"- {module_id}.{tool['name']}: "
                         + str(tool.get("description", ""))
@@ -1007,6 +1012,8 @@ class ModuleManager:
 
                 for tool in record["tools"]:
                     fn_name = f"{module_id}__{tool['name']}"
+                    if not raw and owner_only(fn_name):
+                        continue
                     description = (
                         f"Apollo module "
                         f"{record['manifest'].get('name', module_id)}. "
@@ -1034,6 +1041,8 @@ class ModuleManager:
         return tools
 
     def execute_tool(self, function_name, arguments=None):
+        if owner_only(function_name) and self.runtime is None:
+            raise PermissionError("Owner-only capability is not delegated.")
         if "__" not in function_name:
             raise KeyError(f"Unknown module tool: {function_name}")
         if self.runtime is not None:
@@ -1050,6 +1059,8 @@ class ModuleManager:
 
     def execute(self, module_id, action, arguments=None):
         function_name = f"{module_id}__{action}"
+        if owner_only(function_name) and self.runtime is None:
+            raise PermissionError("Owner-only capability is not delegated.")
         if self.runtime is not None:
             return self.runtime.execute_tool(
                 self, function_name, arguments or {}, actor="apollo"

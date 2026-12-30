@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 from apollo_model_memory import resolved_options
+from apollo_cognitive_core import current_core, CognitiveDenied
 
 
 class OllamaError(RuntimeError):
@@ -29,6 +30,8 @@ class OllamaClient:
         self.keep_alive = options["keep_alive"]
         self.strict_model = False
         self.last_metrics = {}
+        self.cognitive_core = None
+        self.inference_source = None
         self.num_predict = None
         self.think = None
         self._cancel_event = threading.Event()
@@ -94,6 +97,8 @@ class OllamaClient:
         if self.strict_model:
             return self.model
         models = self.models()
+        if self.cognitive_core is not None or current_core() is not None:
+            models = [model for model in models if "cloud" not in model.casefold()]
         if self.model in models:
             return self.model
         if models:
@@ -152,7 +157,19 @@ class OllamaClient:
         return payload
 
     def chat_once(self, messages, tools=None):
-        return self._cancellable(lambda: self._chat_once_blocking(messages, tools))
+        broker = self.cognitive_core or current_core()
+        if broker is None:
+            return self._cancellable(lambda: self._chat_once_blocking(messages, tools))
+        try:
+            with broker.request(provider="configured-openai" if self.openai_compatible else "ollama",
+                                model=self.model, endpoint=self.base_url, source=self.inference_source,
+                                cancelled=self._cancel_event.is_set) as receipt:
+                self.last_metrics = {}
+                result = self._cancellable(lambda: self._chat_once_blocking(messages, tools))
+                receipt.metrics(self.last_metrics, actual_model=result.get("model") if isinstance(result, dict) else None)
+                return result
+        except CognitiveDenied as exc:
+            raise OllamaError(str(exc)) from None
 
     def _cancellable(self, fn):
         results = queue.Queue()
@@ -256,6 +273,25 @@ class OllamaClient:
             connection.close()
 
     def stream_chat(self, messages, tools=None):
+        broker = self.cognitive_core or current_core()
+        if broker is None:
+            yield from self._stream_delivery(messages, tools)
+            return
+        try:
+            with broker.request(provider="configured-openai" if self.openai_compatible else "ollama",
+                                model=self.model, endpoint=self.base_url, source=self.inference_source,
+                                cancelled=self._cancel_event.is_set) as receipt:
+                self.last_metrics = {}
+                try:
+                    yield from self._stream_delivery(messages, tools)
+                except GeneratorExit:
+                    self.cancel_generation()
+                    raise
+                receipt.metrics(self.last_metrics)
+        except CognitiveDenied as exc:
+            raise OllamaError(str(exc)) from None
+
+    def _stream_delivery(self, messages, tools=None):
         # Response delivery must stay interruptible even when a platform's
         # socket wrapper does not promptly wake a blocked network read.
         results = queue.Queue()

@@ -3,6 +3,12 @@ on:
   pull_request:
     paths:
       - 'apollo_ui/apollo_intelligence_gateway.py'
+      - 'apollo_ui/apollo_cognitive_core.py'
+      - 'apollo_ui/apollo_cognitive_ui.py'
+      - 'apollo_ui/apollo_runtime.py'
+      - 'apollo_ui/ollama_client.py'
+      - 'apollo_ui/module_manager.py'
+      - 'apollo_ui/tests/test_cognitive_core_v2.py'
       - 'apollo_ui/apollo_gateway_page.py'
       - 'apollo_ui/tests/test_intelligence_gateway.py'
       - 'apollo_ui/main.py'
@@ -23,5 +29,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m py_compile apollo_intelligence_gateway.py apollo_gateway_page.py main.py apollo_sidebar.py
-      - run: python -m unittest tests.test_intelligence_gateway tests.test_sidebar_layout
+      - run: python -m py_compile apollo_intelligence_gateway.py apollo_gateway_page.py main.py apollo_sidebar.py apollo_cognitive_core.py apollo_cognitive_ui.py
+      - run: python -m unittest tests.test_intelligence_gateway tests.test_sidebar_layout tests.test_cognitive_core_v2

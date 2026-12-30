@@ -44,6 +44,9 @@ class Module:
         cp=QWidget(); cl=QVBoxLayout(cp); caps=QListWidget(); cl.addWidget(caps,1); row=QHBoxLayout(); allow=QPushButton('Allow Selected'); deny=QPushButton('Deny Selected'); refresh=QPushButton('Refresh'); snap=QPushButton('Recovery Snapshot');
         for b in (allow,deny,refresh,snap): row.addWidget(b)
         cl.addLayout(row); tabs.addTab(cp,'Capabilities')
+        if self.runtime and hasattr(self.runtime, 'cognition'):
+            from apollo_cognitive_ui import CognitiveJournalWidget
+            tabs.addTab(CognitiveJournalWidget(self.runtime.cognition, tabs), 'Cognitive Activity')
         fp=QWidget(); fl=QVBoxLayout(fp); failures=QListWidget(); fl.addWidget(failures,1); clear=QPushButton('Clear Selected Quarantine'); fl.addWidget(clear); tabs.addTab(fp,'Module Recovery')
         # Consolidated System UI: preserve underlying module APIs, but put
         # their panels under one Control Center instead of opening four apps.
@@ -76,7 +79,9 @@ class Module:
             i=caps.currentItem(); return i.text().splitlines()[0].split('|',2)[2].strip() if i else None
         def setd(d):
             c=cap()
-            if c:self.runtime.set_permission(c,d); reload()
+            if c:
+                try: self.runtime.set_permission(c,d); reload()
+                except PermissionError as e: QMessageBox.warning(page,'Apollo',str(e))
         def dosnap():
             try: QMessageBox.information(page,'Apollo',self.runtime.create_snapshot('control_center'))
             except Exception as e: QMessageBox.warning(page,'Apollo',str(e))
