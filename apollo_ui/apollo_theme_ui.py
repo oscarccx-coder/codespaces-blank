@@ -2,14 +2,18 @@
 from dataclasses import replace
 from weakref import WeakSet
 
-from PySide6.QtCore import QObject, QEvent, QTimer
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QObject, QEvent, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QColorDialog, QComboBox, QHBoxLayout, QLabel, QPushButton,
-    QVBoxLayout, QWidget, QCheckBox,
+    QVBoxLayout, QWidget, QCheckBox, QFileDialog, QMessageBox,
 )
 
 from apollo_theme import PRESETS, Theme
+from apollo_startup_audio import (
+    startup_sound_folder, custom_sound_path, available_custom_sound,
+    install_custom_sound, reset_custom_sound,
+)
 
 
 class ThemeController(QObject):
@@ -129,12 +133,69 @@ class AppearancePage(QWidget):
             note = QLabel("The animation follows your colours, respects Reduce motion and skips sound when voice is muted.")
             note.setWordWrap(True)
             layout.addWidget(note)
+            self.sound_source = QLabel()
+            self.sound_source.setWordWrap(True)
+            layout.addWidget(self.sound_source)
+            self._refresh_sound_source()
+            choose_sound = QPushButton("Import custom WAV…")
+            choose_sound.clicked.connect(self._import_startup_sound)
+            layout.addWidget(choose_sound)
+            open_folder = QPushButton("Open startup sounds folder")
+            open_folder.clicked.connect(self._open_startup_sound_folder)
+            layout.addWidget(open_folder)
+            default_sound = QPushButton("Use original startup sound")
+            default_sound.clicked.connect(self._reset_startup_sound)
+            layout.addWidget(default_sound)
+            note = QLabel("Use a short PCM WAV (about 4 seconds). Sound stops when the animation ends or is skipped.")
+            note.setWordWrap(True)
+            layout.addWidget(note)
             if startup_preview is not None:
                 preview = QPushButton("Preview startup animation")
                 preview.clicked.connect(startup_preview)
                 layout.addWidget(preview)
         layout.addStretch()
         self._sync()
+
+    def _refresh_sound_source(self):
+        if available_custom_sound() is not None:
+            text = "Sound source: custom startup.wav"
+        elif custom_sound_path().exists():
+            text = "Sound source: original (custom WAV is invalid or unreadable)"
+        else:
+            text = "Sound source: original Apollo chime"
+        self.sound_source.setText(text)
+
+    def _import_startup_sound(self):
+        filename, _ = QFileDialog.getOpenFileName(self, "Choose startup sound", "", "WAV audio (*.wav)")
+        if not filename:
+            return
+        try:
+            install_custom_sound(filename)
+            self._refresh_sound_source()
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Startup sound", str(exc))
+
+    def _open_startup_sound_folder(self):
+        try:
+            folder = startup_sound_folder()
+            folder.mkdir(parents=True, exist_ok=True)
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+                raise OSError("Could not open the folder: " + str(folder))
+        except OSError as exc:
+            QMessageBox.warning(self, "Startup sound", str(exc))
+
+    def _reset_startup_sound(self):
+        if not custom_sound_path().exists():
+            self._refresh_sound_source()
+            return
+        if QMessageBox.question(self, "Restore original sound",
+                "Remove the local startup.wav and use Apollo's original chime?") != QMessageBox.Yes:
+            return
+        try:
+            reset_custom_sound()
+            self._refresh_sound_source()
+        except OSError as exc:
+            QMessageBox.warning(self, "Startup sound", str(exc))
 
     def _sync(self):
         blocked = self.presets.blockSignals(True)
@@ -167,3 +228,4 @@ class AppearancePage(QWidget):
             self.theme = theme
             self.apply(theme)
         self._sync()
+

@@ -6854,11 +6854,14 @@ class ApolloWindow(QMainWindow):
         event.accept()
 
 
-def main():
-    app = QApplication(sys.argv)
-    app.setApplicationName("Apollo")
-    app.setStyle("Fusion")
+def main(*, app=None, splash=None):
+    if app is None:
+        app = QApplication(sys.argv)
+        app.setApplicationName("Apollo")
+        app.setStyle("Fusion")
 
+    if splash is not None:
+        splash.stage("Preparing Apollo workspace…")
     win = ApolloWindow()
     intro = win._prepare_startup_intro()
     win.show()
@@ -6885,7 +6888,11 @@ def main():
         QTimer.singleShot(1300, first_run_setup)
 
     def after_show():
-        win.center_on_startup()
+        try:
+            win.center_on_startup()
+        finally:
+            if splash is not None:
+                splash.finish(win)
         if intro is not None and not intro.done:
             intro.finished.connect(after_intro)
             intro.begin()

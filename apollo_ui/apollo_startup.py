@@ -17,6 +17,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
 from apollo_theme import Theme
+from apollo_startup_audio import available_custom_sound
 from apollo_core_render import CoreMotion, paint_core
 
 DURATION = 4.4
@@ -93,9 +94,11 @@ class StartupSound:
         try:
             from PySide6.QtMultimedia import QSoundEffect
             self.sound_type = QSoundEffect
-            self.temp = tempfile.TemporaryDirectory(prefix="apollo-startup-")
-            path = Path(self.temp.name)/"startup.wav"
-            startup_chime(path)
+            path = available_custom_sound()
+            if path is None:
+                self.temp = tempfile.TemporaryDirectory(prefix="apollo-startup-")
+                path = Path(self.temp.name)/"startup.wav"
+                startup_chime(path)
             self.effect = QSoundEffect(owner)
             self.effect.setVolume(.28)
             self.effect.setLoopCount(1)
@@ -410,3 +413,4 @@ class StartupOverlay(QWidget):
         if notify:
             self.finished.emit()
         self.deleteLater()
+

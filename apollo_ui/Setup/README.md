@@ -1,11 +1,12 @@
 # Apollo Setup
 
-**Start here:** double-click `01_INSTALL_APOLLO.bat` (creates Apollo's private Python environment and opens the setup wizard). Afterwards use `02_START_APOLLO.bat`.
+**Start here:** double-click `01_INSTALL_APOLLO.bat` (creates Apollo's private Python environment and opens the setup wizard). Afterwards use the Apollo Desktop shortcut (no CMD window), or double-click `Apollo.vbs` in the parent folder.
 
 | File | What it does |
 |---|---|
 | `01_INSTALL_APOLLO.bat` | Install/repair core requirements, then open setup |
-| `02_START_APOLLO.bat` | Launch Apollo |
+| `02_START_APOLLO.bat` | Diagnostic launch (CMD visible) |
+| `REPAIR_APOLLO_SHORTCUT.bat` | Replace legacy Desktop shortcuts with the new windowless launch |
 | `03_UPDATE_APOLLO.bat` | Guarded Git main fast-forward with mandatory verified external private backup and missing-only restore; `--repair-recovery` also archives two known untracked legacy recovery launchers after approval; `--check` is read-only |
 | `21_INSTALL_GIT_SOURCE.bat` | Bootstrap a separate Git-connected Apollo next to an existing ZIP installation; `--check` is read-only |
 | `22_SETUP_VOICESTUDIO.bat` | Diagnose previously downloaded VoiceStudio source; `--install --with-prerequisites` asks before installing Bun/uv and a separate backend environment |
@@ -76,7 +77,7 @@ See [FreeLLMAPI setup and diagnostics](../docs/architecture/INTELLIGENCE_GATEWAY
 
 If Apollo was extracted from a ZIP, use **Install Git source (no release)** in Update Centre or run `21_INSTALL_GIT_SOURCE.bat` from this folder. Git for Windows is required. The script clones the latest main branch into a sibling folder named `Apollo-Git` and refuses to overwrite any existing destination.
 
-Your original installation, memory, voice profiles, XTTS weights and workspaces are not touched or automatically migrated. In the new `Apollo-Git\apollo_ui` folder run `Setup\01_INSTALL_APOLLO.bat` once, then launch with `Setup\02_START_APOLLO.bat`. Once Apollo is running from this real Git checkout, the Update Centre button becomes **Update from Git (main)** for future fast-forward source updates.
+Your original installation, memory, voice profiles, XTTS weights and workspaces are not touched or automatically migrated. In the new `Apollo-Git\apollo_ui` folder run `Setup\01_INSTALL_APOLLO.bat` once, then launch with the Apollo Desktop shortcut (or `Apollo.vbs`). Once Apollo is running from this real Git checkout, the Update Centre button becomes **Update from Git (main)** for future fast-forward source updates.
 
 Use explicit Apollo Backup / Restore to move private data after confirming the new installation works. Source checkouts are not signed packages and should only be used for code you deliberately approve. Do not delete the original Apollo until its data is safely restored and verified.
 
@@ -101,3 +102,32 @@ call "Setup\13_UPDATE_GIT_MAIN.bat" --repair-recovery
 ```
 
 It will not relocate any other code, overwrite a local database, disable Git's safety checks or change the remote. Backups go into the sibling `Apollo-Private-Backups` folder, and missing-only restore runs after the update. In **Apollo Updates → Advanced options** you can preview the snapshot and manually restore missing files from a previously verified snapshot. Store backups on a trusted local drive because they contain unencrypted personal data and keys. For consistent databases, close Apollo and all workers and run the BAT rather than updating while Apollo is writing.
+
+
+## Windowless startup and custom sound
+
+The normal Apollo shortcut uses the installation's own `.venv/Scripts/pythonw.exe`
+with `launch_apollo.pyw`: no batch or CMD is involved. If you installed an
+older Apollo shortcut, run `Setup/REPAIR_APOLLO_SHORTCUT.bat` once, confirm
+the replacement, then use the new desktop shortcut. You can also open
+`Apollo.vbs` directly. Keep the old batch startup available for diagnostics.
+
+Apollo displays a small theme-aware splash while importing the app and
+constructing the workspace, then hands off to the existing core startup
+animation (or opens the workspace if the animation is disabled). Startup
+failures are recorded in `storage/logs/apollo_launch.log` and shown as a
+dialog, with setup available for recovery.
+
+In Settings → Appearance → Startup, use **Import custom WAV…**, or open
+the startup sounds folder and place a file named `startup.wav` in:
+
+    apollo_ui/storage/media/startup/startup.wav
+
+This is private local storage, not a tracked Git asset. No upload or reset
+of user audio is performed during launch. Use standard mono/stereo 8- or
+16-bit PCM WAV, 8–96 kHz, under 32 MB and no more than 60 seconds. A clip of
+about 4 seconds works best because playback stops when the 4.4-second
+animation finishes or is skipped. The existing sound/mute/reduced-motion
+preferences continue to apply. Preview the animation to hear the sound;
+**Use original startup sound** removes the imported local copy with
+confirmation. Missing or invalid custom WAV files use the original chime.
