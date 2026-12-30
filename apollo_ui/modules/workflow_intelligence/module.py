@@ -56,6 +56,17 @@ class Module:
                 return {'contract_passed':True,'plan':plan,'applied':False,'runtime_tests':'not run',
                         'summary':'Source snapshot verified. Plan saved only; no code generated or applied.'}
             raise ValueError('Unknown self-upgrade stage.')
+        if kind in ('research_report','deep_research_report') and stage != 'output':
+            from apollo_research_report import collect_sources, synthesize, verify
+            if stage == 'sources':
+                if not run['web_allowed']: raise PermissionError('No public research authorisation.')
+                return collect_sources(run['goal'],run['id'],lambda **kwargs:self._tool('training_module','explore_web_and_save',kwargs),
+                                       deep=kind=='deep_research_report')
+            if stage == 'synthesis':
+                return synthesize(run['goal'],results['sources'],self._generate)
+            if stage == 'verify':
+                return verify(results['sources'],results['synthesis'])
+            raise ValueError('Unknown research report stage.')
         if stage=='sources':
             if not run['web_allowed']: raise PermissionError('No public research authorisation for this run.')
             result=self._tool('training_module','explore_web_and_save',{'query':run['goal'][:240],'filename':f"workflow_sources/{run['id']}.txt",'limit':3})
@@ -101,6 +112,9 @@ class Module:
             verification=results['verify']
             if verification.get('contract_passed') is not True: raise ValueError('Verification contract did not pass.')
             if kind=='research_brief': body=memory_document({'id':run['id'],'goal':run['goal']},1,results['study']).replace('Mission #','Workflow #')
+            elif kind in ('research_report','deep_research_report'):
+                from apollo_research_report import report_body
+                body=report_body(results['sources'],results['synthesis'],verification)
             elif kind=='knowledge_brief': body=results['synthesis']['brief']
             elif kind=='self_upgrade_candidate':
                 body=json.dumps({'plan':results['upgrade_plan'],'candidate':results['upgrade_candidate'],'verification':verification},indent=2,ensure_ascii=False)

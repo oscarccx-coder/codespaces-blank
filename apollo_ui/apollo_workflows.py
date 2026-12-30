@@ -14,6 +14,12 @@ REGISTRY={
  'research_brief':{'title':'Public research brief','web':True,'stages':[
   ('sources','researcher',(),'Fetch public pages'),('study','analyst',('sources',),'Extract grounded notes'),
   ('verify','verifier',('sources','study'),'Check source quotations'),('output','librarian',('verify',),'Save report and optional topic memory')]},
+ 'research_report':{'title':'Public research report','web':True,'stages':[
+  ('sources','researcher',(),'Fetch and save public pages'),('synthesis','analyst',('sources',),'Answer the research goal from evidence'),
+  ('verify','verifier',('sources','synthesis'),'Check exact evidence quotations'),('output','librarian',('verify',),'Save cited report')]},
+ 'deep_research_report':{'title':'Deep public research report','web':True,'stages':[
+  ('sources','researcher',(),'Fetch public pages in three bounded passes'),('synthesis','analyst',('sources',),'Compare evidence and limitations'),
+  ('verify','verifier',('sources','synthesis'),'Check exact evidence quotations'),('output','librarian',('verify',),'Save cited report')]},
  'knowledge_brief':{'title':'Saved knowledge brief','web':False,'stages':[
   ('memory','librarian',(),'Retrieve topic memory'),('synthesis','analyst',('memory',),'Draft cited brief'),
   ('verify','verifier',('memory','synthesis'),'Check citation IDs'),('output','librarian',('verify',),'Save brief')]},

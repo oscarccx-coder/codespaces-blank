@@ -84,3 +84,18 @@ The last local receipt is stored in the same chat database and survives restart;
 model-generated claims or Gateway replies cannot grant work permission. Temporary
 chat or Tools-off mode cannot start a workflow. A short ambiguous reply without
 a recent matching task is intentionally not treated as authorisation.
+
+## Evidence reports from Chat
+
+The chat review can launch a finite research report (one public search pass)
+or deep evidence report (three bounded passes). Both reuse the permissioned
+Training source-fetch tool, deduplicate readable HTTPS source excerpts,
+synthesize an answer with the configured local model, check exact quoted
+passages against the saved source text, and save a Markdown report under
+`storage/workflow_outputs/`. Failed fetches and limitations are included;
+invented quotations, absent evidence, malformed model output or an
+unavailable local model block the run rather than produce a verified report.
+Exact quotation provenance is not independent verification of a claim or
+source quality. The older study/practice workflow and ongoing learning
+missions remain distinct options. Ongoing research requires explicit consent
+and continues within existing mission budgets until stopped.

@@ -118,6 +118,10 @@ class ChatWorkspace(QWidget):
         from apollo_idle_learning import install_tracker
         install_tracker()
         self.owner, self.base_dir = owner, Path(base_dir)
+        from apollo_action_router import ActionRouter
+        self.action_router = ActionRouter(owner.module_manager, getattr(owner, "open_module_app", None))
+        self.current_action_receipt = None
+        self._bypass_action_review = False
         self.store = ChatStore(base_dir)
         self.session_store = self.store
         self.temp_store = None
@@ -162,6 +166,8 @@ class ChatWorkspace(QWidget):
         self._refresh_projects(); self.load_chat(initial)
         self.guidance_timer = QTimer(self); self.guidance_timer.setInterval(30000)
         self.guidance_timer.timeout.connect(self._guidance_tick); self.guidance_timer.start()
+        self.work_timer = QTimer(self); self.work_timer.setInterval(4000)
+        self.work_timer.timeout.connect(self._refresh_work_status); self.work_timer.start()
 
     def _button(self, title, callback, layout):
         button = QPushButton(title); button.clicked.connect(callback); layout.addWidget(button)
@@ -264,6 +270,34 @@ class ChatWorkspace(QWidget):
         self.attachments_list.setFlow(QListWidget.LeftToRight); self.attachments_list.hide()
         self.attachments_list.setToolTip("Files staged for the next message. Select a file and use Remove file to unstage it.")
         main.addWidget(self.attachments_list)
+        work_controls = QHBoxLayout()
+        self.auto_plan_check = QCheckBox("Understand work requests")
+        self.auto_plan_check.setObjectName("apolloAutoPlan")
+        self.auto_plan_check.setChecked(True)
+        self.auto_plan_check.setToolTip("Interpret work-like requests and show an editable plan for approval before starting. Ordinary chat stays conversational.")
+        self.auto_plan_check.toggled.connect(self._save_action_preference)
+        work_controls.addWidget(self.auto_plan_check)
+        self.plan_button = self._button("Review work plan", self._plan_from_composer, work_controls)
+        self.plan_button.setObjectName("apolloReviewWorkPlan")
+        self.plan_button.setToolTip("Interpret this request (or the latest owner message), choose an app, and review the exact scope before starting.")
+        capability_hint = QLabel("Foundry · Research · Learning · Upgrades")
+        capability_hint.setWordWrap(True)
+        work_controls.addWidget(capability_hint,1)
+        main.addLayout(work_controls)
+        self.work_panel = QWidget()
+        work_layout = QVBoxLayout(self.work_panel); work_layout.setContentsMargins(0, 1, 0, 1)
+        self.work_label = QLabel(""); self.work_label.setWordWrap(True)
+        self.work_label.setObjectName("apolloWorkStatus")
+        self.work_label.setTextFormat(Qt.PlainText)
+        work_layout.addWidget(self.work_label)
+        work_buttons = QHBoxLayout()
+        self.work_open = self._button("Open work", self._open_current_work, work_buttons)
+        self.work_refresh = self._button("Status", lambda: self._refresh_work_status(force=True), work_buttons)
+        self.work_pause = self._button("Pause", lambda: self._control_current_work("pause"), work_buttons)
+        self.work_resume = self._button("Resume", lambda: self._control_current_work("resume"), work_buttons)
+        self.work_stop = self._button("Stop", lambda: self._control_current_work("stop"), work_buttons)
+        work_layout.addLayout(work_buttons)
+        self.work_panel.hide(); main.addWidget(self.work_panel)
         self.composer = Composer(); self.composer.setObjectName("apollo_chat_composer")
         self.composer.setPlaceholderText("Ask Apollo… Enter sends · Shift+Enter adds a line · drop files here")
         self.composer.setMinimumHeight(82); self.composer.setMaximumHeight(135)
@@ -419,6 +453,9 @@ class ChatWorkspace(QWidget):
         self.style.setEnabled(enabled and not remote)
         self.memory_check.setEnabled(enabled and not remote and not self.session_store.temporary)
         self.tools_check.setEnabled(enabled and not remote and not self.session_store.temporary)
+        self.auto_plan_check.setEnabled(enabled and not self.session_store.temporary)
+        self.plan_button.setEnabled(enabled and not self.session_store.temporary)
+        self.work_open.setEnabled(enabled)
         active_model = getattr(getattr(self, "turn_client", None), "model", "") if self.busy else ""
         self.connection_label.setText(active_model or (self.selected_inference_model() if remote else "Your selected Ollama model"))
         self.connection_label.setToolTip(self.inference_status())
@@ -471,6 +508,9 @@ class ChatWorkspace(QWidget):
         self.models.setCurrentText(chat["model"] or self.owner.config.get("model", ""))
         self.style.setCurrentText(chat["style"])
         self.memory_check.setChecked(bool(chat["memory"])); self.tools_check.setChecked(bool(chat["tools"]))
+        self.auto_plan_check.setChecked(not self.session_store.temporary and self.session_store.preference("action_review:"+chat_id,"1") == "1")
+        from apollo_action_router import latest_receipt
+        self.current_action_receipt = latest_receipt(self.session_store.messages(chat_id))
         self.memory_check.setEnabled(not self.session_store.temporary); self.tools_check.setEnabled(not self.session_store.temporary)
         self.mic.setEnabled(not self.session_store.temporary and bool(getattr(self.owner, "_speech_module_ready", lambda: False)()))
         self.voice.setEnabled(not self.session_store.temporary)
@@ -488,6 +528,7 @@ class ChatWorkspace(QWidget):
         self.refresh_sources()
         self.status.setText("Temporary chat: history, tools and saved-memory retrieval are off." if self.session_store.temporary else "Saved on this computer · choose a model and start talking.")
         self._sync_inference_controls()
+        self._refresh_work_status(force=True)
         self._guidance_tick()
 
     def new_chat(self, temporary=False):
@@ -905,6 +946,275 @@ class ChatWorkspace(QWidget):
         self.stream_timer.start()
         self.owner.thread_pool.start(task)
 
+    def _save_action_preference(self, checked):
+        if not self._loading and not self.session_store.temporary:
+            self.session_store.set_preference("action_review:"+self.chat_id, "1" if checked else "0")
+
+    def _refresh_work_status(self, force=False):
+        receipt = self.current_action_receipt
+        self.work_panel.setVisible(bool(receipt) and not self.session_store.temporary)
+        if not receipt or self.session_store.temporary or (not force and not self.isVisible()):
+            return
+        try:
+            result = self.action_router.control(receipt, "status")
+            summary = self.action_router.summary(receipt, result)
+            state = str(result.get("state","")).split(" · ")[0]
+            self.work_label.setText(summary[:620])
+            active = state in ("QUEUED","RUNNING","MEETING","PAUSED","BLOCKED")
+            foundry = receipt["route"] in ("foundry_plan","foundry_build")
+            self.work_pause.setEnabled(state in ("QUEUED","RUNNING","MEETING"))
+            self.work_resume.setEnabled(state == "PAUSED" or (state == "BLOCKED" and not foundry))
+            self.work_stop.setEnabled(active and not (foundry and state == "BLOCKED"))
+        except (ValueError, RuntimeError, KeyError, PermissionError, OSError) as exc:
+            self.work_label.setText("Saved work receipt · " + str(receipt["id"]) + "\nStatus unavailable: " + str(exc)[:300])
+            for button in (self.work_pause,self.work_resume,self.work_stop):
+                button.setEnabled(False)
+
+    def _open_current_work(self):
+        receipt = self.current_action_receipt
+        if receipt:
+            from apollo_action_router import ROUTES
+            self.owner.open_module_app(ROUTES[receipt["route"]][1])
+            if receipt["route"] in ("foundry_plan","foundry_build"):
+                try:
+                    self.action_router.module("project_studio").owner_chat_focus(receipt["id"])
+                except (ValueError, RuntimeError, KeyError):
+                    pass
+
+    def _control_current_work(self, action):
+        receipt = self.current_action_receipt
+        if not receipt:
+            return
+        if action == "resume" and not self.tools_check.isChecked():
+            self.status.setText("Enable Tools before resuming work.")
+            return
+        try:
+            result = self.action_router.control(receipt, action)
+            self.work_label.setText(self.action_router.summary(receipt,result)[:620])
+            self._refresh_work_status(force=True)
+        except (ValueError, RuntimeError, KeyError, PermissionError, OSError) as exc:
+            self.status.setText("Work control failed: " + str(exc)[:300])
+
+    def _record_action_turn(self, question, answer, receipt, plan=None):
+        self.save_options(); self.draft_timer.stop()
+        self.session_store.add_message(self.chat_id, "user", question, metadata={"backend":"local_action_router"})
+        metadata = {"backend":"local_action_router", "action_receipt":receipt}
+        if plan is not None:
+            from dataclasses import asdict
+            metadata["approved_plan"] = asdict(plan)
+        self.session_store.add_message(self.chat_id,"assistant",answer,metadata=metadata)
+        if receipt:
+            self.current_action_receipt = receipt
+        self.current_text = ""; self.packet = {}; self.activities = []
+        self._loading = True; self.composer.clear(); self._loading = False
+        self.session_store.update_chat(self.chat_id,draft="")
+        self.render(); self.refresh_sources(); self.refresh_chats()
+        self.activity.setPlainText("Owner-reviewed local action. Actual work progress is shown in the work panel.")
+        self.status.setText("Work receipt saved." if receipt else "No new work receipt; see the reply.")
+        self._refresh_work_status(force=True)
+        if hasattr(self.owner,"hub_recent_chat"):
+            self.owner.hub_recent_chat.setText("Apollo: "+answer[:220])
+        self.owner.speak_apollo_reply(answer)
+
+    def _review_and_start(self, question, suggestion):
+        from apollo_action_review import review_action
+        from apollo_action_router import ROUTES
+        plan = review_action(self.window(),suggestion,question,self.action_router.projects())
+        if plan is None:
+            self.status.setText("Plan not approved. Nothing started; draft retained.")
+            return
+        # Recheck tools at the actual approval boundary.
+        if self.session_store.temporary or not self.tools_check.isChecked():
+            self.status.setText("Tools are disabled. Nothing started.")
+            return
+        try:
+            receipt, result = self.action_router.start(plan,owner_confirmed=True)
+            answer = ("**Approved work order**\n\n" + self.action_router.summary(receipt,result) +
+                      "\n\nUse the live work panel or open " + ROUTES[plan.route][0] +
+                      ". Pause or stop at a safe operation boundary. No release is approved by this plan.")
+        except (ValueError,RuntimeError,PermissionError,KeyError,OSError) as exc:
+            self.status.setText("Could not start approved work: " + str(exc)[:500] + " Draft retained.")
+            return
+        self._record_action_turn(question,answer,receipt,plan)
+
+    def _plan_from_composer(self):
+        if self.busy or self.io_busy:
+            return
+        question = self.composer.text().strip()
+        if not question:
+            question = next((m["content"] for m in reversed(self.session_store.messages(self.chat_id))
+                             if m["role"] == "user" and m["status"] == "complete"), "")
+        if not question:
+            self.status.setText("Describe what Apollo should investigate, plan or build first.")
+            return
+        self._begin_action_interpretation(question,forced=True)
+
+    def _action_availability(self):
+        if self.session_store.temporary or not self.tools_check.isChecked():
+            self.status.setText("Work plans need a saved chat with Tools enabled. Switch to Ollama to enable Tools, if necessary.")
+            return False
+        if self.pending_attachments or self.include_canvas.isChecked():
+            self.status.setText("Review a text-only work scope. Unstage files/disable canvas first; nothing was sent or started.")
+            return False
+        return True
+
+    def _begin_action_interpretation(self, question, forced=False):
+        if not self._action_availability():
+            return
+        from apollo_action_router import (heuristic_proposal, planner_messages, parse_model_proposal)
+        from urllib.parse import urlsplit
+        from apollo_project_workers import MODEL_LOCK
+        import threading
+        history = self.session_store.messages(self.chat_id)
+        if len(question)>6000:
+            self.status.setText("Shorten the work request to 6,000 characters before reviewing a plan.")
+            return
+        inferred = heuristic_proposal(question,history,forced=False)
+        fallback = inferred or heuristic_proposal(question,history,forced=True)
+        if fallback is None:
+            return
+        remote = self.effective_inference_backend() == "gateway"
+        if remote:
+            # Only an explicitly approved public planning payload may leave
+            # Apollo. No local history, code, files or saved memory are sent.
+            messages = planner_messages(question,history if self.gateway_context.isChecked() else (),public_only=True)
+            payload = messages[0]["content"] + "\n" + messages[1]["content"]
+            try:
+                if self.gateway is None:
+                    raise GatewayError("Gateway is unavailable")
+                route, mode = self.gateway.prepare_chat_route(payload)
+                if not self._approve_gateway_prompt(route,payload):
+                    self._review_and_start(question,fallback)
+                    return
+                reviewed, current_mode = self.gateway.prepare_chat_route(payload)
+                if reviewed != route or current_mode != mode:
+                    raise GatewayError("Gateway route changed during approval.")
+                from apollo_intelligence_gateway import IntelligenceGateway, Ledger
+                job = PublicJob(payload,route.categories[0],owner_approved=True,public_only=True,complex=True)
+                gateway = self.gateway
+                db = gateway.db
+                gateway.set_chat_in_progress(True)
+                def interpret():
+                    try:
+                        engine = IntelligenceGateway(None, Ledger(db), (route,), mode, False)
+                        result = engine.consult_selected(route,job)
+                        if result.get("requested_model") != route.model or not result.get("external_untrusted"):
+                            raise ValueError("Unverified Gateway planning result")
+                        return parse_model_proposal(result["message"]["content"], "Reviewed Gateway model"), ""
+                    except Exception as exc:
+                        return fallback, "Gateway interpretation unavailable: " + type(exc).__name__
+            except (GatewayError,ValueError) as exc:
+                self.status.setText("Gateway unavailable; using an editable local suggestion. " + str(exc)[:120])
+                self._review_and_start(question,fallback)
+                return
+        else:
+            cfg = dict(self.owner.config)
+            chosen = self.models.currentText().strip() or cfg.get("model","")
+            messages = planner_messages(question,history)
+            gateway = None
+            def interpret():
+                try:
+                    host = urlsplit(cfg.get("ollama_url","")).hostname
+                except ValueError:
+                    host = None
+                if (host not in ("localhost","127.0.0.1","::1")
+                        or "cloud" in chosen.casefold()):
+                    return fallback, "Private planning is restricted to a local Ollama model; using editable rules."
+                if not MODEL_LOCK.acquire(blocking=False):
+                    return fallback, "Local workers are busy; using editable rules."
+                timer = None
+                try:
+                    client = OllamaClient(cfg["ollama_url"],chosen,0.15,min(int(cfg.get("num_ctx",8192)),8192),
+                                          cfg.get("num_batch",256),cfg.get("keep_alive","5m"))
+                    client.strict_model = True; client.num_predict = 500
+                    timer = threading.Timer(30,client.cancel_generation); timer.daemon=True; timer.start()
+                    answer = client.chat_once(messages)["message"]["content"]
+                    return parse_model_proposal(answer,"Local model interpretation"),""
+                except Exception as exc:
+                    return fallback,"Local model interpretation unavailable: " + type(exc).__name__
+                finally:
+                    if timer:
+                        timer.cancel()
+                    MODEL_LOCK.release()
+        self.io_busy = True
+        self._set_busy(False)
+        self.status.setText("Understanding your request · Preparing an editable proposal; no work has started.")
+        def interpreted(result):
+            if gateway is not None:
+                gateway.set_chat_in_progress(False)
+            suggestion, warning = result
+            if suggestion is None:
+                if forced or inferred is not None:
+                    suggestion = fallback
+                elif remote:
+                    self.status.setText("The model did not identify an action. Review work plan to choose one, or send with Understand work requests off.")
+                    return
+                else:
+                    # Ordinary chat continues without another planning pass.
+                    self.io_busy = False
+                    self._bypass_action_review = True
+                    QTimer.singleShot(0,self.send)
+                    return
+            if warning:
+                from dataclasses import replace
+                suggestion = replace(suggestion,understanding=(suggestion.understanding + " " + warning)[:600])
+            self._review_and_start(question,suggestion)
+        self._background(interpret,interpreted)
+
+    def _handle_action_request(self, question):
+        from apollo_action_router import Proposal, should_offer_plan
+        import re
+        receipt = self.current_action_receipt
+        if receipt and self.session_store.temporary is False:
+            control = re.fullmatch(r"(status|progress|pause|resume|stop|how far have you (?:gotten|got)|how(?:'s| is) it going)[.!?]?",question,re.I)
+            if control:
+                action = control[1].lower()
+                if action not in ("pause","resume","stop"):
+                    action = "status"
+                if action == "resume" and not self.tools_check.isChecked():
+                    self.status.setText("Enable Tools before resuming work.")
+                    return True
+                try:
+                    result = self.action_router.control(receipt,action)
+                    self._record_action_turn(question,self.action_router.summary(receipt,result),receipt)
+                except (ValueError,RuntimeError,KeyError,PermissionError,OSError) as exc:
+                    self.status.setText("Current work control failed: " + str(exc)[:300])
+                return True
+            history = self.session_store.messages(self.chat_id)
+            last_receipt = ((history[-1].get("metadata") or {}).get("action_receipt") if history else None)
+            if last_receipt == receipt and receipt["route"] in ("self_upgrade_plan","foundry_plan") and re.fullmatch(
+                    r"(?:start coding|start work|work on (?:the code|it)|implement (?:it|the plan)|go ahead|build it)[.!]?",question,re.I):
+                if not self._action_availability():
+                    return True
+                try:
+                    result = self.action_router.control(receipt,"status")
+                    if not str(result.get("state","")).startswith(("COMPLETED","READY_REVIEW")):
+                        self.status.setText("The previous plan is not ready for implementation. Check work status.")
+                        return True
+                    route = "self_upgrade_candidate" if receipt["route"]=="self_upgrade_plan" else "foundry_build"
+                    pid = receipt["id"] if route=="foundry_build" else None
+                    self._review_and_start(question, Proposal(route,receipt["goal"],receipt["title"],
+                        "Implement the approved plan using its original goal; review the scope before coding.",
+                        "Saved work receipt",pid))
+                except (ValueError,RuntimeError,KeyError,PermissionError,OSError) as exc:
+                    self.status.setText("Plan unavailable: "+str(exc)[:300])
+                return True
+        if self._bypass_action_review:
+            self._bypass_action_review = False
+            return False
+        if not self.auto_plan_check.isChecked() or self.session_store.temporary or not self.tools_check.isChecked():
+            return False
+        if self.pending_attachments or self.include_canvas.isChecked():
+            return False
+        # Explicit self-upgrade start/continuation uses the dedicated parser.
+        from apollo_self_upgrade_chat import parse_self_upgrade
+        if parse_self_upgrade(question,self.session_store.messages(self.chat_id)) is not None:
+            return False
+        if should_offer_plan(question,self.session_store.messages(self.chat_id)):
+            self._begin_action_interpretation(question)
+            return True
+        return False
+
     def _send_self_upgrade(self, question):
         from apollo_self_upgrade_chat import parse_self_upgrade, dispatch
         command = parse_self_upgrade(question, self.session_store.messages(self.chat_id))
@@ -921,6 +1231,27 @@ class ChatWorkspace(QWidget):
         # service is asynchronous and keeps a durable queue; no model calls here.
         record = self.owner.module_manager.get_module("workflow_intelligence")
         module = record.get("instance") if record and record.get("enabled") else None
+        if command["action"] in ("start","continue"):
+            from apollo_action_router import Proposal
+            if command["action"] == "start":
+                self._review_and_start(question,Proposal(command["workflow"],command["goal"],"Apollo self-improvement",
+                    "You asked Apollo to improve its own software.", "Explicit self-upgrade instruction"))
+                return True
+            if module is not None:
+                try:
+                    run = module.owner_action("status",run_id=command["run_id"])
+                    if run["workflow"] == "self_upgrade_plan" and run["state"] == "COMPLETED":
+                        self._review_and_start(question,Proposal("self_upgrade_candidate",run["goal"],"Apollo self-improvement",
+                            "Implement a candidate for the saved plan; review before starting.", "Saved workflow"))
+                        return True
+                except (ValueError,RuntimeError,PermissionError,KeyError,OSError) as exc:
+                    self.status.setText("Could not read saved plan: " + str(exc)[:300])
+                    return True
+                # A continuation cannot create a candidate outside review.
+                command = {"action":"status","run_id":command["run_id"]}
+            else:
+                self.status.setText("Enable Workflows & Learning to review this continuation.")
+                return True
         self.save_options()
         self.draft_timer.stop()
         self.session_store.add_message(self.chat_id, "user", question, metadata={"backend": "local_owner_workflow"})
@@ -944,6 +1275,8 @@ class ChatWorkspace(QWidget):
         if self.busy or self.io_busy:
             return
         question = self.composer.text().strip()
+        if question and self._handle_action_request(question):
+            return
         if question and self._send_self_upgrade(question):
             return
         if self.effective_inference_backend() == "gateway":
@@ -1275,6 +1608,7 @@ class ChatWorkspace(QWidget):
 
     def close_store(self):
         self.guidance_timer.stop()
+        self.work_timer.stop()
         self.draft_timer.stop(); self.stream_timer.stop()
         if self.project_dialog is not None:
             self.project_dialog.close()

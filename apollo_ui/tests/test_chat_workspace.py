@@ -354,13 +354,27 @@ class WorkspaceQtTests(unittest.TestCase):
         self.client_patch.start(); self.addCleanup(self.client_patch.stop)
         FakeClient.requests = []
 
+    def test_work_request_opens_review_and_cancel_retains_draft(self):
+        self.view.tools_check.setChecked(True)
+        self.view.auto_plan_check.setChecked(True)
+        question="I want a program to arrange booking requests."
+        self.view.composer.setText(question)
+        with patch("apollo_action_review.review_action",return_value=None) as review, \
+             patch.object(self.view.action_router,"start") as start:
+            self.view.send()
+            self.pump()
+            review.assert_called_once()
+            start.assert_not_called()
+        self.assertEqual(self.view.composer.text(),question)
+        self.assertEqual(self.view.session_store.messages(self.view.chat_id),[])
+
     def test_auto_routing_fetches_sources_preserves_model_and_tools_boundary(self):
         self.view.mode.setCurrentText('Auto'); self.view.tools_check.setChecked(True); calls=[]
         def execute(module,action,args):
             calls.append((module,action,args))
             return {'sources':[{'url':'https://example.org/paper','title':'Paper','text':'Fetched public evidence.'}], 'saved':{'saved':True,'filename':args['filename']}}
         self.owner.module_manager.execute=execute
-        self.view.composer.setText('Research public source retrieval'); self.view.send(); self.pump()
+        self.view.auto_plan_check.setChecked(False); self.view.composer.setText('Research public source retrieval'); self.view.send(); self.pump()
         self.assertEqual(calls[0][1],'explore_web_and_save'); self.assertEqual(self.view.turn_client.model,'local-test')
         self.assertIn('Fetched public evidence',json.dumps(FakeClient.requests[-1])); self.assertTrue(any(s['id']=='https://example.org/paper' for s in self.view.packet['sources']))
         calls.clear(); self.view.tools_check.setChecked(False); self.view.composer.setText('Research public source retrieval'); self.view.send(); self.pump()
@@ -529,3 +543,4 @@ class WorkspaceQtTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
