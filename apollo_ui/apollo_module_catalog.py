@@ -8,6 +8,7 @@ GROUPS = ("Everyday", "Coding", "Memory & Learning", "System", "Advanced", "All"
 
 MODULE_GROUPS = {
     "voice_center": "Everyday",
+    "apollo_notebook": "Everyday",
     "voice_imprint_trainer": "Advanced",
     "text_to_speech": "Advanced",
     "file_manager": "Everyday",

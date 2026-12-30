@@ -1,0 +1,9 @@
+{
+  "id": "apollo_notebook",
+  "name": "Apollo Notebook",
+  "version": "1.0.0",
+  "entrypoint": "module.py",
+  "class": "Module",
+  "description": "Automatically maintains a private, source-labelled notebook of Apollo's capabilities, examples, research and upgrade proposals. Documentation only.",
+  "ui": {"enabled": true, "title": "Apollo Notebook", "default_placement": "sidebar"}
+}
