@@ -23,7 +23,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PrivateFormat
 NEEDED = {
     "apollo_pi.py", "pi/install_pi.sh", "pi/update_pi.py", "pi/update_pi.sh",
     "apollo_updater.py", "apollo_release.py", "apollo_update.py",
-    "ollama_client.py", "memory.py",
+    "ollama_client.py", "memory.py", "apollo_odyssey.py", "apollo_odyssey_ui.py",
 }
 FORBIDDEN = ("storage/", "Audio/", "models/", "workspace/",
              "pending_modules/", ".venv/", ".venv-pi/", "venv/")

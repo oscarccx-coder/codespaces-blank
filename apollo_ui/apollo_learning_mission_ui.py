@@ -40,6 +40,14 @@ def mission_view(service, *, kind="learning", parent=None, manager=None):
     layout.addWidget(intro)
     status=QLabel("Worker status: checking saved missions...")
     layout.addWidget(status)
+    if kind in ("learning", "control"):
+        odyssey_button=QPushButton("Project Odyssey…")
+        odyssey_button.setObjectName("mission_odyssey")
+        def open_odyssey():
+            from apollo_odyssey_ui import show_odyssey
+            show_odyssey(service,page)
+        odyssey_button.clicked.connect(open_odyssey)
+        layout.addWidget(odyssey_button)
 
     if kind=="learning":
         box=QGroupBox("New owner-approved research task")
@@ -138,7 +146,7 @@ def mission_view(service, *, kind="learning", parent=None, manager=None):
                 f"Failed batches: {item['failed_steps']}",
                 f"New referenced source URLs: {item['new_sources']}",
                 f"Research interval: {item['interval_seconds']} seconds",
-                "Daily budget: up to 24 source batches per mission (UTC day)",
+                "Daily budget: "+("4 shared Odyssey attempts per UTC day" if item.get("odyssey") else "up to 24 source batches per mission (UTC day)"),
                 "Next batch not before: "+(datetime.fromtimestamp(item["next_due"], timezone.utc).isoformat(timespec="seconds") if item["state"] == "RUNNING" and item["next_due"] else "not scheduled / ready when enabled"),
                 f"Last error: {item['last_error'] or 'none'}",
                 "",
