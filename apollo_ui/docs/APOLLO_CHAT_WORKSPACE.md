@@ -70,3 +70,26 @@ The test suite uses deterministic model fixtures, actual local HTTP streaming/ca
 ## Grounded research and practice
 
 Web research now fetches pages before synthesis; Deep research adds bounded primary-evidence and counterevidence passes. Open Apps → Practice & learning for persistent topic practice with source-linked memory. See [Practice Mode](APOLLO_PRACTICE_MODE.md) for commands, limits and validation boundaries.
+
+
+## Conversation continuity and local owner actions
+
+Apollo's identity is provided separately from the selected model: it is software,
+the owner is the inventor, and the owner's "yourself" normally refers to Apollo.
+Recent local turns are prioritised ahead of optional reference excerpts. Long
+replies retain a bounded beginning/end rather than evicting the owner's preceding
+request. This does not provide unlimited context or eliminate model mistakes.
+
+Try `Plan things to make yourself better`, then `start coding` after the plan
+completes. The Chat workspace routes these instructions into local persistent
+Workflows & Learning, returns real run IDs, and supports follow-up status, pause,
+resume and stop commands. The same route serves Speak. Candidate code is staged in
+Developer Lab, not installed. See [Workflows & Learning](APOLLO_WORKFLOWS_AND_LEARNING.md).
+
+Gateway stays public-only. Its optional **Include recent public Gateway conversation**
+checkbox adds Apollo identity and bounded previous public Gateway turns; the exact
+payload requires approval for every send. It is off by default, unavailable in
+temporary chat, excludes local chat, files, canvas, tools and saved memory, and
+treats earlier external replies as untrusted reference text. Declining approval
+retains the draft and sends nothing. Ordinary local chat does not ingest external
+answers as trusted model context.

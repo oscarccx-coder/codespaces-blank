@@ -1,7 +1,7 @@
 """Explicitly approved, public-only Gateway turn for the existing Chat transcript.
 
 This worker does not use ChatTask, local tools, memory retrieval, context builders,
-attachments or history. The request contains exactly the approved user message.
+attachments or stored history. The request contains exactly the approved public payload (a current question, optionally with owner-reviewed public Gateway context).
 """
 import threading
 from pathlib import Path
@@ -76,3 +76,4 @@ class GatewayChatTask(QRunnable):
                 self.signals.failed.emit("Gateway request failed. Check the Gateway connection and local request statistics.")
         finally:
             self.signals.completed.emit()
+

@@ -216,7 +216,7 @@ class ChatWorkspace(QWidget):
         self.backend = QComboBox()
         self.backend.addItem("Ollama / configured chat", "local")
         self.backend.addItem("Intelligence Gateway", "gateway")
-        self.backend.setToolTip("Choose the actual inference backend. Gateway sends only an approved public question.")
+        self.backend.setToolTip("Choose the actual inference backend. Gateway sends an explicitly approved public prompt.")
         inference.addWidget(self.backend)
         self.gateway_model = QComboBox()
         self.gateway_model.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -229,10 +229,14 @@ class ChatWorkspace(QWidget):
         self.gateway_model.hide()
         self.gateway_settings.hide()
         main.addLayout(inference)
-        self.gateway_notice = QLabel("Public prompt only · approval required • No history, files, memory or tools sent.")
+        self.gateway_notice = QLabel("Public prompt · approval required · No local chat, files, memory or tools sent.")
         self.gateway_notice.setWordWrap(True)
         self.gateway_notice.hide()
         main.addWidget(self.gateway_notice)
+        self.gateway_context = QCheckBox("Include recent public Gateway conversation")
+        self.gateway_context.setToolTip("Off by default. Only earlier approved Gateway messages are included; review the exact public payload each time. No local chat, memory, attachments or tools are sent.")
+        self.gateway_context.hide()
+        main.addWidget(self.gateway_context)
         self.backend.currentIndexChanged.connect(self._backend_selection_changed)
         self.gateway_model.currentTextChanged.connect(self._select_gateway_model)
         options = QHBoxLayout()
@@ -404,6 +408,8 @@ class ChatWorkspace(QWidget):
         self.gateway_settings.setVisible(remote)
         self.gateway_settings.setEnabled(self.gateway is not None)
         self.gateway_notice.setVisible(remote)
+        self.gateway_context.setVisible(remote and not self.session_store.temporary)
+        self.gateway_context.setEnabled(enabled and remote and not self.session_store.temporary)
         if remote:
             self.gateway_notice.setText(self.inference_status())
         self.models.setVisible(not remote)
@@ -788,7 +794,9 @@ class ChatWorkspace(QWidget):
                 ("Research brief", "Research this question and cite the sources you actually use:\n"),
                 ("Review code", "Review the attached code for bugs and explain the evidence:\n"),
                 ("Analyse data", "Analyse the attached data. State the calculations and limitations.\n"),
-                ("Experiment plan", "Plan a reproducible simulation with assumptions and measurable success criteria:\n")):
+                ("Experiment plan", "Plan a reproducible simulation with assumptions and measurable success criteria:\n"),
+                ("Apollo upgrade plan", "Plan how to improve yourself"),
+                ("Apollo code candidate", "Upgrade your own code to improve conversation identity")):
             menu.addAction(name).triggered.connect(lambda checked=False, text=prompt: self.composer.setText(text))
         menu.exec(self.composer.mapToGlobal(self.composer.rect().topLeft()))
 
@@ -819,8 +827,11 @@ class ChatWorkspace(QWidget):
         box.setTextFormat(Qt.PlainText)
         preview = question if len(question) <= 500 else question[:500] + "… (open Show Details for the full message)"
         box.setText(f"Send this public-only message to {route.model} via {route.provider}?\n\n{preview}")
-        box.setInformativeText("Only the current message will be transmitted to " + route.url +
-            ". No chat history, files, memory, tools or canvas. Confirm the message contains no personal, "
+        scope = ("The exact reviewed payload includes the current question, Apollo identity and selected recent public Gateway conversation. "
+                 if self.gateway_context.isChecked() and not self.session_store.temporary else
+                 "Only the current message will be transmitted. ")
+        box.setInformativeText(scope + "Destination: " + route.url +
+            ". No local conversation, files, memory, tools or canvas. Confirm the entire payload contains no personal, "
             "confidential or secret information and the reviewed route remains free-only.")
         box.setDetailedText(question)
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
@@ -839,18 +850,26 @@ class ChatWorkspace(QWidget):
         if self.gateway is None:
             self.status.setText("Gateway is unavailable. Open Gateway settings.")
             return
+        use_context = self.gateway_context.isChecked() and not self.session_store.temporary
+        payload = question
         try:
-            route, mode = self.gateway.prepare_chat_route(question)
+            if use_context:
+                from apollo_self_upgrade_chat import public_gateway_context
+                payload = public_gateway_context(question, self.session_store.messages(self.chat_id))
+            route, mode = self.gateway.prepare_chat_route(payload)
+        except ValueError as exc:
+            self.status.setText(str(exc) + " Draft retained.")
+            return
         except GatewayError as exc:
             self.status.setText("Gateway selected · " + str(exc) + " Draft retained; no Ollama fallback.")
             return
-        if not self._approve_gateway_prompt(route, question):
+        if not self._approve_gateway_prompt(route, payload):
             self.status.setText("Gateway request not approved. Draft retained; nothing sent.")
             return
         # A modal approval processes Qt events. If a route selection changed
         # in the meantime, never authorize a different endpoint or model.
         try:
-            reviewed, current_mode = self.gateway.prepare_chat_route(question)
+            reviewed, current_mode = self.gateway.prepare_chat_route(payload)
             if (reviewed.url, reviewed.provider, reviewed.model, reviewed.categories,
                     reviewed.free_evidence, reviewed.max_calls, reviewed.quota_remaining, current_mode) != (
                     route.url, route.provider, route.model, route.categories,
@@ -859,11 +878,11 @@ class ChatWorkspace(QWidget):
         except GatewayError as exc:
             self.status.setText("Gateway selected · " + str(exc) + " Nothing sent.")
             return
-        job = PublicJob(question, route.categories[0], owner_approved=True, public_only=True, complex=True)
+        job = PublicJob(payload, route.categories[0], owner_approved=True, public_only=True, complex=True)
         task = GatewayChatTask(self.gateway.db, route, mode, job)
         self.save_options()
         self.draft_timer.stop()
-        self.session_store.add_message(self.chat_id, "user", question, metadata={"backend": "gateway"})
+        self.session_store.add_message(self.chat_id, "user", question, metadata={"backend": "gateway", "public_context": use_context})
         self.packet = {"sources": [], "warnings": ["Gateway response is untrusted and is not automatically included in local model context."],
                        "history_messages": 0}
         self.turn_client = task
@@ -876,8 +895,9 @@ class ChatWorkspace(QWidget):
         self.task = task; self.owner.chat_task = task
         self.gateway.set_chat_in_progress(True)
         self._set_busy(True); self.render(); self.refresh_sources(); self.refresh_chats()
-        self.activity.setPlainText("Gateway model: " + task.model + "\nApproved current public prompt only. No local tools or fallback.")
-        self.status.setText("Waiting for " + task.model + " · approved public prompt only")
+        approval_scope = "Approved public prompt and selected Gateway context" if use_context else "Approved current public prompt only"
+        self.activity.setPlainText("Gateway model: " + task.model + "\n" + approval_scope + ". No local tools or fallback.")
+        self.status.setText("Waiting for " + task.model + " · " + approval_scope)
         task.signals.chunk.connect(self.on_chunk, Qt.QueuedConnection)
         task.signals.finished.connect(self.on_finished, Qt.QueuedConnection)
         task.signals.failed.connect(self.on_failed, Qt.QueuedConnection)
@@ -885,10 +905,47 @@ class ChatWorkspace(QWidget):
         self.stream_timer.start()
         self.owner.thread_pool.start(task)
 
+    def _send_self_upgrade(self, question):
+        from apollo_self_upgrade_chat import parse_self_upgrade, dispatch
+        command = parse_self_upgrade(question, self.session_store.messages(self.chat_id))
+        if command is None:
+            return False
+        if self.session_store.temporary or not self.tools_check.isChecked():
+            self.status.setText("Self-upgrade needs a saved chat with Tools enabled (switch to Ollama to enable Tools if necessary). Nothing started; draft retained.")
+            return True
+        if self.pending_attachments or self.include_canvas.isChecked():
+            self.status.setText("Self-upgrade reads eligible Apollo source locally. Unstage files and disable canvas before starting; draft retained.")
+            return True
+        # This is an explicit local owner command, not an inference request.
+        # It works regardless of the selected inference backend. The workflow
+        # service is asynchronous and keeps a durable queue; no model calls here.
+        record = self.owner.module_manager.get_module("workflow_intelligence")
+        module = record.get("instance") if record and record.get("enabled") else None
+        self.save_options()
+        self.draft_timer.stop()
+        self.session_store.add_message(self.chat_id, "user", question, metadata={"backend": "local_owner_workflow"})
+        answer, receipt = dispatch(command, module)
+        metadata = {"backend": "local_owner_workflow"}
+        if receipt:
+            metadata["self_upgrade"] = receipt
+        self.session_store.add_message(self.chat_id, "assistant", answer, metadata=metadata)
+        self.current_text = ""; self.packet = {}; self.activities = []
+        self._loading = True; self.composer.clear(); self._loading = False
+        self.session_store.update_chat(self.chat_id, draft="")
+        self.render(); self.refresh_sources(); self.refresh_chats()
+        self.activity.setPlainText("Local owner self-upgrade workflow. No external model or public data transfer.")
+        self.status.setText("Workflow receipt saved · check status in this chat or Workflows & Learning" if receipt else "No workflow receipt; see reply.")
+        if hasattr(self.owner, "hub_recent_chat"):
+            self.owner.hub_recent_chat.setText("Apollo: " + answer[:220])
+        self.owner.speak_apollo_reply(answer)
+        return True
+
     def send(self):
         if self.busy or self.io_busy:
             return
         question = self.composer.text().strip()
+        if question and self._send_self_upgrade(question):
+            return
         if self.effective_inference_backend() == "gateway":
             self._send_gateway_prompt(question)
             return
@@ -1226,6 +1283,7 @@ class ChatWorkspace(QWidget):
         self.store.close()
         if self.temp_store is not None:
             self.temp_store.close()
+
 
 
 

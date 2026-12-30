@@ -23,7 +23,14 @@ REGISTRY={
   ('questions','tester',(),'Prepare fresh problems'),('answers','analyst',('questions',),'Answer without key'),
   ('verify','verifier',('questions','answers'),'Grade exact results'),('output','librarian',('verify',),'Save measured results')]},
  'configuration_audit':{'title':'Read-only configuration audit','web':False,'stages':[
-  ('settings','auditor',(),'Inspect allowlisted settings'),('verify','verifier',('settings',),'Summarise redacted findings'),('output','integrator',('verify',),'Save audit report')]}}
+  ('settings','auditor',(),'Inspect allowlisted settings'),('verify','verifier',('settings',),'Summarise redacted findings'),('output','integrator',('verify',),'Save audit report')]},
+ 'self_upgrade_plan':{'title':'Apollo self-upgrade plan','web':False,'stages':[
+  ('upgrade_audit','auditor',(),'Inspect eligible Apollo source'),('upgrade_plan','architect',('upgrade_audit',),'Design a bounded change'),
+  ('verify','verifier',('upgrade_plan',),'Check plan source hash'),('output','integrator',('verify',),'Save plan report')]},
+ 'self_upgrade_candidate':{'title':'Apollo self-upgrade candidate','web':False,'stages':[
+  ('upgrade_audit','auditor',(),'Inspect eligible Apollo source'),('upgrade_plan','architect',('upgrade_audit',),'Design a bounded change'),
+  ('upgrade_candidate','developer',('upgrade_plan',),'Generate and stage a local candidate'),('verify','verifier',('upgrade_candidate',),'Check candidate syntax and hashes'),
+  ('output','integrator',('verify',),'Save candidate review report')]}}
 
 def stamp(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
 def text(value,limit=1000,minimum=1):
@@ -34,6 +41,9 @@ def text(value,limit=1000,minimum=1):
 def route_request(question,*,tools=True,temporary=False):
     q=str(question).strip().lower()
     if temporary or not tools: return {'mode':'Chat','reason':'Tools are unavailable; use the selected model only.'}
+    from apollo_self_upgrade_chat import parse_self_upgrade
+    if parse_self_upgrade(question):
+        return {'mode':'Chat','reason':'Use the owner-only Apollo self-upgrade workflow.'}
     if re.match(r'^(?:start|status|pause|resume|stop|list|show)\b',q) and any(w in q for w in ('workflow','practice','learning mission')):
         return {'mode':'Chat','reason':'Use the deterministic owner-command channel.'}
     if re.match(r'^(?:please\s+)?(?:research|search the web|look up|investigate online)\b',q):
@@ -81,6 +91,8 @@ class WorkflowStore:
             preceding.add(name)
         goal=text(goal,1000,5)
         if type(web_allowed) is not bool or type(index_memory) is not bool: raise ValueError('Permissions must be explicit booleans.')
+        if workflow in ('self_upgrade_plan','self_upgrade_candidate') and (web_allowed or index_memory or project_id is not None):
+            raise PermissionError('Self-upgrade is a local-only Developer Lab workflow; no web, memory indexing or external project.')
         if REGISTRY[workflow]['web'] and not web_allowed: raise PermissionError('Public research needs explicit web authorisation.')
         for value in (project_id,target_node_id):
             if value is not None and (type(value) is not int or value<1): raise ValueError('Choose a positive existing project/node ID.')
