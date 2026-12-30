@@ -21,6 +21,48 @@ class Module:
         context = context or {}
         self.base = Path(context.get("base_dir", ".")).resolve()
         self.store = StudioStore(self.base, memory=bool(context.get("validation")))
+        self._chat_start = None
+        self._chat_control = None
+        self._chat_focus = None
+
+    def owner_chat_focus(self, project_id):
+        if self._chat_focus is None:
+            raise RuntimeError("Open Foundry first.")
+        self._chat_focus(project_id)
+
+    def owner_chat_start(self, *, title, brief, project_id=None, build=False, owner_confirmed=False):
+        """Owner UI only. Not a model-callable tool."""
+        if owner_confirmed is not True:
+            raise PermissionError("Review and approve the Foundry work order first.")
+        if type(build) is not bool:
+            raise ValueError("Choose plan only or plan and build.")
+        if self._chat_start is None:
+            raise RuntimeError("Open Foundry to initialise its worker controls.")
+        return self._chat_start(title, brief, project_id, build)
+
+    def owner_chat_control(self, project_id, action, *, owner_confirmed=False):
+        if owner_confirmed is not True:
+            raise PermissionError("An owner action is required.")
+        if action not in ("status", "pause", "resume", "stop"):
+            raise ValueError("Unsupported Foundry work control.")
+        if self._chat_control is not None:
+            return self._chat_control(project_id, action)
+        if action != "status":
+            raise RuntimeError("No active Foundry UI session. Open Foundry to review the saved project.")
+        return self._chat_summary(project_id)
+
+    def _chat_summary(self, project_id, phase=None):
+        state = self.store.details(project_id)
+        counts = {key: sum(t["state"] == key for t in state["tasks"])
+                  for key in ("todo", "running", "review", "accepted", "blocked")}
+        text = phase or "Saved project; no active chat-driven session in this UI."
+        text += ("\nTasks: " + " · ".join(f"{n} {key}" for key, n in counts.items())
+                 + f" · {len(state['issues'])} recorded issues")
+        running = [t["title"] for t in state["tasks"] if t["state"] == "running"]
+        if running:
+            text += "\nRunning task: " + running[0]
+        return {"project_id": state["project"]["id"], "state": phase or "SAVED",
+                "summary": text, "counts": counts}
 
     def tools(self):
         # AI can read projects and queue a non-executing change request only.
@@ -248,7 +290,9 @@ class Module:
         research_toggle = QCheckBox("Research public docs after 2 failed attempts")
         research_toggle.setChecked(True)
         research_toggle.setToolTip("Sends only a generic technical query to public search, never your project text.")
-        quick_actions.addWidget(QLabel("Select a project to add a change, or create a new one."))
+        quick_hint = QLabel("New project or selected project revision")
+        quick_hint.setWordWrap(True)
+        quick_actions.addWidget(quick_hint)
         right_layout.addLayout(quick_actions)
         right_layout.addWidget(research_toggle)
         session_controls = QGridLayout()
@@ -266,7 +310,7 @@ class Module:
                                          continuous_finish)):
             session_controls.addWidget(control, index // 3, index % 3)
         right_layout.addLayout(session_controls)
-        session_status = QLabel("Continuous mode: off. Docker tests require one explicit session approval.")
+        session_status = QLabel("Ready · Chat work orders can start a kickoff or bounded build. Continuous Docker builds require separate approval.")
         session_status.setObjectName("foundryContinuousStatus")
         session_status.setWordWrap(True)
         right_layout.addWidget(session_status)
@@ -550,6 +594,7 @@ class Module:
         right_layout.addWidget(advanced_project)
 
         active_jobs = []
+        chat_session = {"pid": None, "state": "idle", "build": False, "phase": "", "detail": ""}
         meeting_queue = {"pid": None, "auto_continue": False}
         auto = {
             "project": None, "remaining": 0, "started": set(), "attempts": {},
@@ -557,11 +602,16 @@ class Module:
             "meeting_after": 5, "since_meeting": 0, "repair_count": 0,
             "waiting": False, "sandbox_stage": None, "poll_token": 0,
             "retry_pending": None, "idle_announced": False,
-            "planned": False, "planning": False,
+            "planned": False, "planning": False, "chat_owned": False,
         }
 
         def update_session_status():
-            if not auto["continuous"]:
+            chat_active = chat_session["state"] in ("MEETING", "RUNNING", "PAUSED")
+            if chat_session["pid"] is not None and (chat_active or (not auto["continuous"] and auto["project"] is None)):
+                session_status.setText("Chat work order #" + str(chat_session["pid"]) + " · " + chat_session["state"]
+                    + " · " + chat_session["detail"] + "\n"
+                    + "Plan/draft session only; no Docker runtime tests or host execution.")
+            elif not auto["continuous"]:
                 session_status.setText("Continuous mode: off. No background work is scheduled.")
             elif auto["paused"]:
                 session_status.setText("Continuous mode: PAUSED. Current operation may finish; no new work will start.")
@@ -569,12 +619,14 @@ class Module:
                 session_status.setText("Continuous mode: WAITING for new tasks or your review. Session remains active.")
             else:
                 session_status.setText("Continuous mode: RUNNING. Automatic Docker tests and team meetings enabled.")
-            running = auto["continuous"]
-            continuous_start.setEnabled(not running and not active_jobs)
+            running = auto["continuous"] or chat_active
+            continuous_start.setEnabled(not running and not active_jobs and auto["project"] is None)
             continuous_pause.setEnabled(running and not auto["paused"])
             continuous_resume.setEnabled(running and auto["paused"])
             continuous_stop.setEnabled(running)
             continuous_finish.setEnabled(running)
+            quick_start.setEnabled(not chat_active and not active_jobs)
+            research_toggle.setEnabled(not chat_active)
 
         poll_timer = QTimer(page)
         poll_timer.setInterval(30000)
@@ -1037,6 +1089,7 @@ class Module:
             active_jobs[:] = [item for item in active_jobs if item[0] != f"meeting:{pid}"]
             should_continue = (meeting_queue["pid"] == pid
                                and meeting_queue["auto_continue"])
+            saved_meeting = False
             meeting_queue.update({"pid": None, "auto_continue": False})
             if error:
                 feed("Manager: Team meeting failed: " + error[:340])
@@ -1048,6 +1101,7 @@ class Module:
             else:
                 try:
                     self.store.save_meeting(pid, report)
+                    saved_meeting = True
                     feed("Manager: Team decisions saved and distributed to future workers.")
                     if pid == project_id():
                         refresh_details()
@@ -1057,6 +1111,22 @@ class Module:
                     should_continue = False
                     if auto["continuous"] and auto["project"] == pid:
                         auto["paused"] = True
+            if chat_session["pid"] == pid and chat_session["phase"] == "meeting":
+                chat_session["phase"] = "drafts" if chat_session["build"] else "review"
+                if chat_session["state"] == "STOPPED":
+                    update_session_status()
+                    return
+                if error or not saved_meeting:
+                    chat_session.update(state="BLOCKED", detail="Kickoff failed or could not be saved; inspect worker activity.")
+                    auto["project"] = None
+                elif not chat_session["build"]:
+                    chat_session.update(state="READY_REVIEW", detail="Specialist decisions saved. Review the actual meeting before authorising coding.")
+                    auto["project"] = None
+                elif chat_session["state"] != "PAUSED":
+                    chat_session.update(state="RUNNING", detail="Kickoff saved; drafting project source and specialist work.")
+                    QTimer.singleShot(0, advance_auto)
+                update_session_status()
+                return
             if should_continue and not error:
                 if auto["continuous"]:
                     if auto["project"] == pid and not auto["paused"]:
@@ -1069,13 +1139,17 @@ class Module:
                     feed("Manager: Continuous session paused because the team meeting failed.")
                 update_actions()
 
-        def start_team_meeting(pid, topic, *, auto_continue=False):
+        def start_team_meeting(pid, topic, *, auto_continue=False, owner_goal=None):
             if pid is None:
-                return alert("Select a project before starting a team meeting.")
+                alert("Select a project before starting a team meeting.")
+                return False
             if active_jobs:
-                return alert("Wait until the current worker or meeting finishes.")
+                alert("Wait until the current worker or meeting finishes.")
+                return False
             try:
                 state = self.store.details(pid)
+                if owner_goal is not None:
+                    state["approved_chat_goal"] = owner_goal
                 if state["project"]["state"] == "approved":
                     raise ValueError("Reopen this approved project before further planning.")
                 signals = MeetingSignals()
@@ -1091,6 +1165,7 @@ class Module:
                 QThreadPool.globalInstance().start(
                     MeetingJob(pid, state, model_from_config(self.base), topic, signals))
                 update_actions()
+                return True
             except (OSError, ValueError, KeyError) as exc:
                 meeting_queue.update({"pid": None, "auto_continue": False})
                 active_jobs[:] = [a for a in active_jobs if a[0] != f"meeting:{pid}"]
@@ -1099,6 +1174,7 @@ class Module:
                     poll_timer.stop()
                     update_session_status()
                 alert("Could not start team meeting: " + str(exc))
+                return False
 
         def manual_team_meeting():
             pid = project_id()
@@ -1181,9 +1257,12 @@ class Module:
                 if parents:
                     start_auto_plan(pid, parents[0]["id"])
                     return
-            if not auto["continuous"] and (auto["remaining"] <= 0 or pid != project_id()):
+            if not auto["continuous"] and (auto["remaining"] <= 0 or (pid != project_id() and not auto["chat_owned"])):
                 auto["project"] = None
+                if auto["chat_owned"] and chat_session["pid"] == pid and chat_session["state"] == "RUNNING":
+                    chat_session.update(state="READY_REVIEW", detail="Bounded draft cycle reached its limit. Review work and evidence.")
                 feed("Manager: Draft cycle paused. Review worker results before continuing.")
+                update_session_status()
                 return
             try:
                 state = self.store.details(pid)
@@ -1213,7 +1292,10 @@ class Module:
                         update_session_status()
                     else:
                         auto["project"] = None
+                        if auto["chat_owned"] and chat_session["pid"] == pid and chat_session["state"] == "RUNNING":
+                            chat_session.update(state="READY_REVIEW", detail="No ready tasks. Inspect drafts, blockers and static checks.")
                         feed("Manager: Drafts ready for review. Reviewer and integrator are held until implementation is verified.")
+                        update_session_status()
                     return
                 if auto["continuous"] and auto["since_meeting"] >= auto["meeting_after"]:
                     auto["since_meeting"] = 0
@@ -1223,6 +1305,8 @@ class Module:
                     return
                 task = candidates[0]
                 model = model_from_config(self.base)
+                if auto["chat_owned"] and "cloud" in model.casefold():
+                    raise ValueError("Chat work requires a local model; select a locally installed model.")
                 auto["started"].add(task["id"])
                 auto["remaining"] -= 1
                 auto["waiting"] = False
@@ -1244,6 +1328,8 @@ class Module:
                     auto["paused"] = True
                 else:
                     auto["project"] = None
+                if auto["chat_owned"] and chat_session["pid"] == pid and chat_session["state"] in ("RUNNING", "PAUSED"):
+                    chat_session.update(state="BLOCKED", detail="Automatic worker blocked: " + str(exc)[:200])
                 feed("Manager: Automatic work paused: " + str(exc))
                 alert("Automatic worker failed: " + str(exc))
                 update_session_status()
@@ -1251,7 +1337,7 @@ class Module:
         def start_auto(pid):
             if active_jobs or auto["continuous"]:
                 return alert("A worker or continuous session is already active.")
-            auto.update({"project": pid, "remaining": 5, "started": set(), "attempts": {}})
+            auto.update({"project": pid, "remaining": 5, "started": set(), "attempts": {}, "chat_owned": False})
             feed("Manager: Starting up to five sequential worker drafts. Human review remains required.")
             QTimer.singleShot(0, advance_auto)
 
@@ -1297,7 +1383,7 @@ class Module:
                 "testing": False, "since_meeting": 0, "repair_count": 0,
                 "waiting": False, "sandbox_stage": None,
                 "retry_pending": None, "idle_announced": False,
-                "planned": False, "planning": False,
+                "planned": False, "planning": False, "chat_owned": False,
                 "poll_token": auto["poll_token"] + 1,
             })
             feed("Manager: Continuous development authorized. Docker tests and periodic team meetings enabled.")
@@ -1307,6 +1393,9 @@ class Module:
                                auto_continue=True)
 
         def pause_continuous_action():
+            if chat_session["state"] in ("MEETING", "RUNNING"):
+                chat_control(chat_session["pid"], "pause")
+                return
             if auto["continuous"]:
                 auto["paused"] = True
                 auto["poll_token"] += 1
@@ -1315,6 +1404,9 @@ class Module:
                 update_session_status()
 
         def resume_continuous_action():
+            if chat_session["state"] == "PAUSED":
+                chat_control(chat_session["pid"], "resume")
+                return
             if auto["continuous"] and auto["paused"]:
                 auto["paused"] = False
                 auto["poll_token"] += 1
@@ -1332,6 +1424,9 @@ class Module:
                     QTimer.singleShot(0, advance_auto)
 
         def stop_continuous_action():
+            if chat_session["state"] in ("MEETING", "RUNNING", "PAUSED"):
+                chat_control(chat_session["pid"], "stop")
+                return
             if auto["continuous"]:
                 auto.update({
                     "continuous": False, "paused": False, "project": None,
@@ -1364,15 +1459,18 @@ class Module:
             auto["retry_pending"] = None
             try:
                 state = self.store.worker_state(pid)
+                model = model_from_config(self.base)
+                if auto["chat_owned"] and "cloud" in model.casefold():
+                    raise ValueError("Chat work requires a locally installed model.")
                 signal = WorkerSignal()
                 signal.finished.connect(finished_job)
                 signal.update.connect(feed)
                 active_jobs.append((tid, signal))
                 attempt = auto["attempts"].get(tid, 0)
-                with_research = research_toggle.isChecked() and attempt >= 2
+                with_research = research_toggle.isChecked() and attempt >= 2 and not auto["chat_owned"]
                 feed("Manager: Repair attempt " + str(attempt + 1) + "/3 for task " + str(tid) + ".")
                 QThreadPool.globalInstance().start(DraftJob(
-                    tid, state, model_from_config(self.base), signal,
+                    tid, state, model, signal,
                     repair=problem, research=with_research))
             except (ValueError, KeyError, OSError) as exc:
                 if auto["continuous"]:
@@ -1380,6 +1478,8 @@ class Module:
                 else:
                     auto["project"] = None
                 self.store.fail_task(tid, str(exc)[:2200])
+                if auto["chat_owned"] and chat_session["pid"] == pid:
+                    chat_session.update(state="BLOCKED", detail="Repair halted: " + str(exc)[:200])
                 feed("Manager: Repair halted: " + str(exc))
                 refresh_details()
 
@@ -1419,8 +1519,11 @@ class Module:
                     else:
                         auto["project"] = None
                     self.store.fail_task(tid, error[:2300])
-                    alert("Worker stopped safely. Review the failure and generated files.\n\n" + error[:850])
-                    if task["project_id"] == project_id():
+                    if auto["chat_owned"] and chat_session["pid"] == task["project_id"] and chat_session["state"] in ("RUNNING", "PAUSED"):
+                        chat_session.update(state="BLOCKED", detail=error[:240])
+                    if not auto["chat_owned"]:
+                        alert("Worker stopped safely. Review the failure and generated files.\n\n" + error[:850])
+                    if task["project_id"] == project_id() and not auto["chat_owned"]:
                         QTimer.singleShot(0, lambda pid=task["project_id"], issue=error:
                             start_team_meeting(pid, "Blocked worker: diagnose " + issue[:420]))
                 else:
@@ -1441,7 +1544,10 @@ class Module:
                     auto["paused"] = True
                 else:
                     auto["project"] = None
-                alert("Worker result could not be saved: " + str(exc))
+                if auto["chat_owned"]:
+                    chat_session.update(state="BLOCKED", detail="Worker result could not be saved: " + str(exc)[:200])
+                else:
+                    alert("Worker result could not be saved: " + str(exc))
             finally:
                 active_jobs[:] = [x for x in active_jobs if x[0] != tid]
                 refresh_details()
@@ -1999,6 +2105,8 @@ class Module:
             refresh_projects(pid)
 
         def quick_start_action():
+            if chat_session["state"] in ("MEETING", "RUNNING", "PAUSED"):
+                return alert("Finish or stop the active chat work order first.")
             request = quick_request.toPlainText().strip()
             if not request:
                 return alert("Describe what Apollo should build first.")
@@ -2031,6 +2139,10 @@ class Module:
                 alert(exc)
 
         def finish_continuous_action():
+            if chat_session["state"] in ("MEETING", "RUNNING", "PAUSED"):
+                chat_control(chat_session["pid"], "stop")
+                tabs.setCurrentWidget(tasks_tab)
+                return
             if not auto["continuous"]:
                 return
             if QMessageBox.question(
@@ -2046,6 +2158,104 @@ class Module:
             stop_continuous_action()
             tabs.setCurrentWidget(tasks_tab)
             feed("Owner: Ready to review. Approve individual drafts only after inspecting their evidence.")
+
+        def chat_start(title, brief, selected_project, build):
+            """Use the same UI-owned manager and worker queue, after chat approval."""
+            if active_jobs or auto["continuous"] or auto["project"] is not None or chat_session["state"] in ("MEETING", "RUNNING", "PAUSED"):
+                raise RuntimeError("Foundry is already working. Stop or finish its current session first; no new project was created.")
+            # Validate the local model name before creating any project.
+            model = model_from_config(self.base)
+            if "cloud" in model.casefold():
+                raise ValueError("Chat-started Foundry work requires a local Ollama model; cloud-labelled models are not allowed.")
+            if selected_project is None:
+                data = self.store.add_project(title, brief)
+                pid = data["project"]["id"]
+            else:
+                if type(selected_project) is not int:
+                    raise ValueError("Select a valid existing project.")
+                pid = selected_project
+                data = self.store.details(pid)
+                if data["project"]["state"] == "approved":
+                    raise ValueError("Reopen the approved project before creating additional work.")
+                if build:
+                    self.store.request_change(pid, brief)
+            chat_session.update(pid=pid, state="MEETING", build=build, phase="meeting",
+                                detail="Manager is calling the specialist team.")
+            auto.update(project=pid, remaining=5, started=set(), attempts={}, continuous=False,
+                        paused=False, testing=False, waiting=False, retry_pending=None, chat_owned=True)
+            try:
+                project_search.clear()
+                refresh_projects(pid)
+                self.store.record_handoff(pid, "manager", "architect",
+                                          "Owner approved chat " + ("plan and bounded build" if build else "plan-only kickoff"))
+            except (ValueError, KeyError, OSError, RuntimeError) as exc:
+                chat_session.update(state="BLOCKED",detail="Project saved; setup failed: " + str(exc)[:200])
+                auto["project"] = None
+                update_session_status()
+                return self._chat_summary(pid,chat_session["state"]+" · "+chat_session["detail"])
+            research_toggle.setChecked(False)
+            feed("Owner approved from Chat: " + brief[:400])
+            feed("Manager: " + ("Kickoff then up to five sequential drafts with static checks." if build else "Kickoff only; wait for review before code generation."))
+            topic = "Owner-approved goal: " + brief[:350] + " | Discuss architecture, dependencies and acceptance criteria."
+            if not start_team_meeting(pid, topic, auto_continue=False, owner_goal=brief):
+                chat_session.update(state="BLOCKED", detail="Project saved, but kickoff could not start. Inspect activity and retry manually.")
+                auto["project"] = None
+            update_session_status()
+            return self._chat_summary(pid, chat_session["state"] + " · " + chat_session["detail"])
+
+        def chat_control(pid, action):
+            if chat_session["pid"] != pid:
+                if action == "status":
+                    return self._chat_summary(pid)
+                raise ValueError("This work order is not the active Foundry session.")
+            state = chat_session["state"]
+            if action == "pause" and state in ("MEETING", "RUNNING"):
+                auto["paused"] = True
+                chat_session.update(state="PAUSED", detail="Current operation may finish; new work is paused.")
+            elif action == "resume" and state == "PAUSED":
+                auto["paused"] = False
+                phase = chat_session["phase"]
+                chat_session.update(state="MEETING" if phase == "meeting" else "RUNNING", detail="Work order resumed.")
+                if phase == "drafts" and not active_jobs:
+                    if auto["retry_pending"]:
+                        tid, issue = auto["retry_pending"]
+                        auto["retry_pending"] = None
+                        QTimer.singleShot(0, lambda: retry_generation(tid, issue))
+                    else:
+                        QTimer.singleShot(0, advance_auto)
+            elif action == "stop" and state in ("MEETING", "RUNNING", "PAUSED"):
+                chat_session.update(state="STOPPED", detail="Current operation may finish; no new jobs will be started.")
+                auto.update(project=None, remaining=0, paused=False)
+                meeting_queue.update(pid=None, auto_continue=False)
+                if auto["retry_pending"]:
+                    tid, problem = auto["retry_pending"]
+                    auto["retry_pending"] = None
+                    try:
+                        self.store.fail_task(tid, "Stopped before retry: " + problem[:1800])
+                    except (ValueError, KeyError):
+                        pass
+            elif action != "status":
+                raise ValueError("This action is unavailable in the current Foundry state.")
+            if action != "status":
+                feed("Owner: " + chat_session["detail"])
+                update_session_status()
+            return self._chat_summary(pid, chat_session["state"] + " · " + chat_session["detail"])
+
+        def chat_focus(pid):
+            self.store.details(pid)  # validate actual ID before changing selection
+            project_search.clear()
+            refresh_projects(pid)
+            tabs.setCurrentWidget(flow_tab)
+
+        self._chat_start = chat_start
+        self._chat_control = chat_control
+        self._chat_focus = chat_focus
+        def detach_chat_bridge(*_):
+            if self._chat_start is chat_start:
+                self._chat_start = None
+                self._chat_control = None
+                self._chat_focus = None
+        page.destroyed.connect(detach_chat_bridge)
 
         continuous_start.clicked.connect(start_continuous_action)
         continuous_pause.clicked.connect(pause_continuous_action)

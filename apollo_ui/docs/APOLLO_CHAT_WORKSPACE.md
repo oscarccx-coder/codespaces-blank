@@ -70,3 +70,57 @@ The test suite uses deterministic model fixtures, actual local HTTP streaming/ca
 ## Grounded research and practice
 
 Web research now fetches pages before synthesis; Deep research adds bounded primary-evidence and counterevidence passes. Open Apps → Practice & learning for persistent topic practice with source-linked memory. See [Practice Mode](APOLLO_PRACTICE_MODE.md) for commands, limits and validation boundaries.
+
+
+## Conversation continuity and local owner actions
+
+Apollo's identity is provided separately from the selected model: it is software,
+the owner is the inventor, and the owner's "yourself" normally refers to Apollo.
+Recent local turns are prioritised ahead of optional reference excerpts. Long
+replies retain a bounded beginning/end rather than evicting the owner's preceding
+request. This does not provide unlimited context or eliminate model mistakes.
+
+Try `Plan things to make yourself better`, then `start coding` after the plan
+completes. The Chat workspace routes these instructions into local persistent
+Workflows & Learning, returns real run IDs, and supports follow-up status, pause,
+resume and stop commands. The same route serves Speak. Candidate code is staged in
+Developer Lab, not installed. See [Workflows & Learning](APOLLO_WORKFLOWS_AND_LEARNING.md).
+
+Gateway stays public-only. Its optional **Include recent public Gateway conversation**
+checkbox adds Apollo identity and bounded previous public Gateway turns; the exact
+payload requires approval for every send. It is off by default, unavailable in
+temporary chat, excludes local chat, files, canvas, tools and saved memory, and
+treats earlier external replies as untrusted reference text. Declining approval
+retains the draft and sends nothing. Ordinary local chat does not ingest external
+answers as trusted model context.
+
+## Owner-reviewed work from conversation
+
+With a saved chat and Tools enabled, **Understand work requests** (on by
+default) interprets work-like requests and nearby conversation context. Use
+**Review work plan** on any text request if automatic interpretation misses
+it. The selected local Ollama model only proposes a route, title, interpretation
+and goal; invalid/unavailable responses fall back to editable local rules.
+The optional Gateway interpretation requires a separately reviewed public
+payload; private conversation, memory and attachments are not included.
+Turning automatic interpretation off retains legacy chat modes.
+
+The review window displays the original request, editable scope, actual
+specialist route, expected steps, permission limits and exact public query
+variants where applicable. An unchecked approval box prevents dispatch.
+Changing title, route, goal or project invalidates consent. Cancel leaves the
+draft unsent. Plan-only work differs from implementation; no proposal,
+external model response or saved memory can itself approve work.
+
+Foundry uses its existing specialist meeting and worker queue for the exact
+new or selected project. Plan-only saves the kickoff; plan-and-build runs a
+bounded cycle of up to five sequential drafts with static checks, then asks
+for review. No automatic runtime execution, Docker tests, installation, change
+to Apollo's live files, or release is authorised. Other routes start real
+workflow/learning mission services. Chat records the actual work ID and
+shows status, pause/resume/stop and an app link. Controls take effect at safe
+operation boundaries (an in-flight meeting or fetch may finish). Workflow
+and learning receipts survive restart; Foundry retains project data and
+draft history, but the active UI worker session does not auto-resume.
+Actual work uses the configured local worker model even when a reviewed
+external model proposed the plan. Check real source/test receipts before release.

@@ -27,6 +27,37 @@ class FoundryWindowTests(unittest.TestCase):
         self.base = Path(self.temp.name)
         (self.base / "config.json").write_text('{"model":"qwen2.5-coder:7b"}')
 
+    def test_approved_chat_plan_runs_actual_meeting_queue_without_drafts(self):
+        from PySide6.QtCore import QThreadPool
+        from PySide6.QtTest import QTest
+        from apollo_foundry_meetings import SPECIALISTS
+        from modules.project_studio.module import Module
+        module=Module({"base_dir":self.base})
+        self.addCleanup(module.close)
+        panel=module.build_ui()
+        self.addCleanup(panel.close)
+        goal="Plan an app with owner-controlled approvals and persistent context."
+        def meeting(state, model, *, topic, on_message):
+            self.assertEqual(state["approved_chat_goal"],goal)
+            turns=[{"role":role,"message":role+" fixture","at":"test"} for role in (*SPECIALISTS,"manager")]
+            for turn in turns:
+                on_message(turn["role"],turn["message"])
+            return {"topic":"Approved kickoff","turns":turns,"decisions":turns[-1]["message"]}
+        with patch("modules.project_studio.module.hold_meeting",side_effect=meeting) as call, \
+             patch("modules.project_studio.module.draft_for_task") as draft:
+            run=module.owner_chat_start(title="Owner plan",brief=goal,build=False,owner_confirmed=True)
+            pid=run["project_id"]
+            for _ in range(100):
+                QTest.qWait(20)
+                if module.owner_chat_control(pid,"status",owner_confirmed=True)["state"].startswith("READY_REVIEW"):
+                    break
+            self.assertTrue(module.owner_chat_control(pid,"status",owner_confirmed=True)["state"].startswith("READY_REVIEW"))
+            QThreadPool.globalInstance().waitForDone(1000)
+            call.assert_called_once()
+            draft.assert_not_called()
+            self.assertEqual(len(module.store.meetings(pid)),1)
+            self.assertTrue(all(t["state"]=="todo" for t in module.store.details(pid)["tasks"]))
+
     def test_sandbox_controls_require_owner_confirmation(self):
         from PySide6.QtWidgets import QTabWidget, QPushButton, QMessageBox
         from modules.project_studio.module import Module
@@ -275,3 +306,4 @@ class FoundryWindowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

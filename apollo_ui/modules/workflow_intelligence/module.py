@@ -36,6 +36,37 @@ class Module:
     def _execute(self,run,stage):
         from apollo_practice import study,memory_document,decode_object
         results={s['name']:s['result'] for s in run['stages'] if s['state']=='DONE'}; kind=run['workflow']
+        if kind in ('self_upgrade_plan','self_upgrade_candidate') and stage != 'output':
+            from apollo_self_upgrade import SelfUpgradeStore, sha
+            from apollo_upgrade_workflow import make_plan, stage_candidate, verify_candidate
+            if stage == 'upgrade_audit':
+                audit = self._tool('self_improvement_lab','audit_apollo',{})
+                return {'python_files': audit['python_files'], 'summary': f"Read-only scan of {audit['python_files']} eligible Python files."}
+            store = SelfUpgradeStore(self.root)
+            if stage == 'upgrade_plan':
+                return make_plan(store,run['goal'],results['upgrade_audit'])
+            if stage == 'upgrade_candidate':
+                return stage_candidate(store,run['goal'],results['upgrade_plan'],self._generate)
+            if stage == 'verify':
+                if kind == 'self_upgrade_candidate':
+                    return verify_candidate(store,results['upgrade_candidate'])
+                plan=results['upgrade_plan']; original=store.original(plan['path'])
+                if original is None or sha(original)!=plan['source_sha256']:
+                    raise ValueError('Planned source changed; run a new audit.')
+                return {'contract_passed':True,'plan':plan,'applied':False,'runtime_tests':'not run',
+                        'summary':'Source snapshot verified. Plan saved only; no code generated or applied.'}
+            raise ValueError('Unknown self-upgrade stage.')
+        if kind in ('research_report','deep_research_report') and stage != 'output':
+            from apollo_research_report import collect_sources, synthesize, verify
+            if stage == 'sources':
+                if not run['web_allowed']: raise PermissionError('No public research authorisation.')
+                return collect_sources(run['goal'],run['id'],lambda **kwargs:self._tool('training_module','explore_web_and_save',kwargs),
+                                       deep=kind=='deep_research_report')
+            if stage == 'synthesis':
+                return synthesize(run['goal'],results['sources'],self._generate)
+            if stage == 'verify':
+                return verify(results['sources'],results['synthesis'])
+            raise ValueError('Unknown research report stage.')
         if stage=='sources':
             if not run['web_allowed']: raise PermissionError('No public research authorisation for this run.')
             result=self._tool('training_module','explore_web_and_save',{'query':run['goal'][:240],'filename':f"workflow_sources/{run['id']}.txt",'limit':3})
@@ -81,7 +112,12 @@ class Module:
             verification=results['verify']
             if verification.get('contract_passed') is not True: raise ValueError('Verification contract did not pass.')
             if kind=='research_brief': body=memory_document({'id':run['id'],'goal':run['goal']},1,results['study']).replace('Mission #','Workflow #')
+            elif kind in ('research_report','deep_research_report'):
+                from apollo_research_report import report_body
+                body=report_body(results['sources'],results['synthesis'],verification)
             elif kind=='knowledge_brief': body=results['synthesis']['brief']
+            elif kind=='self_upgrade_candidate':
+                body=json.dumps({'plan':results['upgrade_plan'],'candidate':results['upgrade_candidate'],'verification':verification},indent=2,ensure_ascii=False)
             else: body=json.dumps(verification,indent=2,ensure_ascii=False)
             body=f"# {REGISTRY[kind]['title']}\n\nGoal: {run['goal']}\nRun: {run['id']} · workflow version {run['version']}\n\n"+body
             folder=self.root/'storage'/'workflow_outputs'; folder.mkdir(parents=True,exist_ok=True)
@@ -141,7 +177,7 @@ class Module:
         raise KeyError(action)
     def self_test(self):
         assert not any('start' in t['name'] or 'approve' in t['name'] for t in self.tools())
-        return 'Five bounded workflows; owner-only start/promotion; durable receipts and read-only tools.'
+        return 'Bounded workflows; owner-only start/promotion; durable receipts and read-only tools.'
     def build_ui(self,parent=None,ui_context=None):
         from apollo_workflow_ui import workflow_view
         return workflow_view(self,parent)

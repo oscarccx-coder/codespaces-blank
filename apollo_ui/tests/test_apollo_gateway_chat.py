@@ -121,12 +121,14 @@ class GatewayChatTests(unittest.TestCase):
 
     def test_send_dispatches_before_local_context_and_rejection_keeps_draft(self):
         host = SimpleNamespace(busy=False, io_busy=False, composer=Mock(), backend=Mock(),
-                               _send_gateway_prompt=Mock(), effective_inference_backend=lambda: "gateway")
+                               _send_gateway_prompt=Mock(), _handle_action_request=Mock(return_value=False), _send_self_upgrade=Mock(return_value=False), effective_inference_backend=lambda: "gateway")
         host.composer.text.return_value = self.job.text
         host.backend.currentData.return_value = "gateway"
         method("send")(host)
         host._send_gateway_prompt.assert_called_once_with(self.job.text)
         host.pending_attachments = []
+        host.gateway_context = Mock(); host.gateway_context.isChecked.return_value = False
+        host.session_store = SimpleNamespace(temporary=False)
         host.include_canvas = Mock()
         host.include_canvas.isChecked.return_value = False
         host.gateway = Mock()
@@ -141,6 +143,8 @@ class GatewayChatTests(unittest.TestCase):
         host = SimpleNamespace(pending_attachments=[], include_canvas=Mock(), gateway=Mock(),
                                status=Mock(), _approve_gateway_prompt=Mock(return_value=True),
                                composer=Mock())
+        host.gateway_context = Mock(); host.gateway_context.isChecked.return_value = False
+        host.session_store = SimpleNamespace(temporary=False)
         host.include_canvas.isChecked.return_value = False
         host.gateway.prepare_chat_route.side_effect = [
             (self.route, Mode.CLOUD), (replace(self.route, model="other/model:free"), Mode.CLOUD)]
