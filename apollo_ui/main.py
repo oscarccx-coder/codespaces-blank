@@ -2745,6 +2745,8 @@ class ApolloWindow(QMainWindow):
         bar.setValue(bar.maximum())
 
     def _set_chat_busy(self, busy):
+        from apollo_idle_learning import chat_busy
+        chat_busy(busy)
         self.chat_busy = bool(busy)
         if busy:
             self._core_error = ("", 0.0)
