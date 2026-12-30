@@ -15,6 +15,14 @@ def suggestion_view(module,parent=None):
     goal_status=QLabel('Strategic goals are owner-directed and do not grant execution permission.')
     goal_status.setWordWrap(True); layout.addWidget(goal_status)
     schedules_button=QPushButton('Scheduled tasks…'); schedules_button.setObjectName('initiative_schedules'); layout.addWidget(schedules_button)
+    odyssey_button=QPushButton('Project Odyssey…'); odyssey_button.setObjectName('initiative_odyssey'); layout.addWidget(odyssey_button)
+    def open_odyssey():
+        service=module._missions()
+        if service is None:
+            QMessageBox.warning(page,'Project Odyssey','Enable Learning Missions first.'); return
+        from apollo_odyssey_ui import show_odyssey
+        show_odyssey(service,page)
+    odyssey_button.clicked.connect(open_odyssey)
     split=QSplitter(); listing=QListWidget(); listing.setObjectName('suggestion_list'); detail=QPlainTextEdit(); detail.setReadOnly(True); detail.setObjectName('suggestion_detail'); split.addWidget(listing); split.addWidget(detail); split.setStretchFactor(1,3); layout.addWidget(split,1)
     answer=QPlainTextEdit(); answer.setObjectName('guidance_answer'); answer.setPlaceholderText('Answer Apollo’s selected question, or correct earlier guidance.'); answer.setMaximumHeight(100); layout.addWidget(answer)
     save=QCheckBox('Also save my answer as explicit guidance in Memory Bank'); layout.addWidget(save)
@@ -62,7 +70,7 @@ def suggestion_view(module,parent=None):
                 if ident==current: listing.setCurrentItem(cell)
             if not listing.currentItem() and labels: listing.setCurrentRow(0)
             listing.blockSignals(False)
-        inspect(); status.setText('Reflection error: '+(module.store.state('last_error') or 'none')+' · New reflection waits for five idle minutes and its hourly/daily budget. No cloud calls or automatic code changes.')
+        inspect(); status.setText('Reflection error: '+(module.store.state('last_error') or 'none')+' · New reflection waits for five idle minutes and its hourly/daily budget. No cloud calls or automatic code changes.'+(' · Odyssey inbox: '+module.store.state('odyssey_inbox_error') if module.store.state('odyssey_inbox_error') else ''))
     def error(exc): QMessageBox.warning(page,'Apollo Suggestions',str(exc))
     def respond():
         if selected() is None: return
