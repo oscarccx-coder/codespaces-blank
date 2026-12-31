@@ -27,7 +27,7 @@ ID_RE = re.compile(r"^[a-f0-9]{32}$")
 PART_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,100}$")
 PROTECTED_MODULES = {"self_improvement_lab", "architect_bridge", "update_manager",
                      "permission_manager", "security_manager", "system_tools", "workflow_intelligence"}
-PROTECTED_PREFIXES = ("apollo_self_upgrade", "apollo_upgrade_workflow", "apollo_workflows", "apollo_workflow_chat", "apollo_architect", "apollo_update",
+PROTECTED_PREFIXES = ("apollo_self_upgrade", "apollo_upgrade_pretest", "apollo_upgrade_workflow", "apollo_workflows", "apollo_workflow_chat", "apollo_architect", "apollo_update",
                       "apollo_git", "apollo_release", "apollo_storage", "apollo_backup",
                       "apollo_runtime", "apollo_capabilit", "apollo_device", "apollo_fleet",
                       "apollo_intelligence_gateway", "apollo_server", "apollo_foundry",

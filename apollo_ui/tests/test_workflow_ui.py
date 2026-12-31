@@ -23,7 +23,7 @@ class WorkflowQtTests(unittest.TestCase):
         next(b for b in self.page.findChildren(QPushButton) if b.text()==label).click()
     def start_audit(self):
         from PySide6.QtWidgets import QComboBox,QLineEdit
-        self.widget(QComboBox,'workflow_kind').setCurrentIndex(4); self.widget(QLineEdit,'workflow_goal').setText('Audit local Apollo configuration'); self.click('Start workflow')
+        choice=self.widget(QComboBox,'workflow_kind'); choice.setCurrentIndex(choice.findData('configuration_audit')); self.widget(QLineEdit,'workflow_goal').setText('Audit local Apollo configuration'); self.click('Start workflow')
         return self.module.service.store.list()[0]['id']
     def complete(self):
         for _ in range(4):
@@ -51,6 +51,17 @@ class WorkflowQtTests(unittest.TestCase):
         destination.addItem('Engineering',node['id']); destination.setCurrentIndex(destination.count()-1)
         self.widget(QLineEdit,'workflow_goal').setText('Retrieval research'); self.widget(QCheckBox,'workflow_web').setChecked(True); self.widget(QCheckBox,'workflow_index').setChecked(True)
         self.click('Start workflow'); run=self.module.service.store.list()[0]; self.assertEqual(run['target_node_id'],node['id']); self.assertTrue(run['index_memory'])
+    def test_pretest_choice_clears_incompatible_scopes_and_requires_approval(self):
+        from PySide6.QtWidgets import QComboBox,QLineEdit,QCheckBox,QMessageBox
+        choice=self.widget(QComboBox,'workflow_kind')
+        web=self.widget(QCheckBox,'workflow_web');web.setChecked(True)
+        choice.setCurrentIndex(choice.findData('self_upgrade_pretest'))
+        self.assertFalse(web.isChecked());self.assertFalse(web.isEnabled())
+        self.widget(QLineEdit,'workflow_goal').setText('candidate '+'a'*32)
+        with patch.object(QMessageBox,'question',return_value=QMessageBox.No):self.click('Start workflow')
+        self.assertEqual(self.module.service.store.list(),[])
+        with patch.object(QMessageBox,'question',return_value=QMessageBox.Yes):self.click('Start workflow')
+        self.assertEqual(self.module.service.store.list()[0]['workflow'],'self_upgrade_pretest')
     def test_exact_chat_command_uses_service_before_model(self):
         from workers import ChatTask
         module=self.module
@@ -59,3 +70,4 @@ class WorkflowQtTests(unittest.TestCase):
         task=ChatTask(object(),[{'role':'user','content':'Decorated model request'}],Manager(),owner_text='start workflow audit about Apollo settings',work_mode='Deep research')
         self.assertIn('Workflow',task._run_with_modules()); self.assertEqual(len(self.module.service.store.list()),1)
 if __name__=='__main__': unittest.main()
+

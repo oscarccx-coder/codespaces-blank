@@ -88,8 +88,8 @@ class Module:
    note.setWordWrap(True);v.addWidget(note)
    v.addWidget(QLabel('Fingerprint: '+review['fingerprint']))
    diff=QPlainTextEdit();diff.setReadOnly(True);diff.setPlainText(review['patch']);v.addWidget(diff,1)
-   actions=QHBoxLayout();export=QPushButton('Export reviewed patch');branch=QPushButton('Prepare local Git candidate branch');close=QPushButton('Close')
-   for b in (export,branch,close):actions.addWidget(b)
+   actions=QHBoxLayout();export=QPushButton('Export reviewed patch');branch=QPushButton('Prepare local Git candidate branch');pretest=QPushButton('Pre-test in Docker');close=QPushButton('Close')
+   for b in (export,branch,pretest,close):actions.addWidget(b)
    v.addLayout(actions);close.clicked.connect(dialog.reject)
    def confirm_export(as_branch=False):
     choice='Create a new LOCAL branch, without checking it out or pushing?' if as_branch else 'Export this exact reviewed patch?'
@@ -100,6 +100,20 @@ class Module:
      QMessageBox.warning(dialog,'Candidate refused',str(exc));return
     message=('Local branch: '+result['branch']+'\nCommit: '+result['commit'] if as_branch else 'Patch: '+result['patch'])
     QMessageBox.information(dialog,'Candidate ready — not installed',message+'\nReview and run isolated CI before approving a merge.')
+   def confirm_pretest():
+    if QMessageBox.question(dialog,'Owner approval','Test this exact candidate against the live-source baseline in isolated Docker? No installation or release. Unsupported files will be reported, not run.') != QMessageBox.Yes:return
+    try:
+     from apollo_upgrade_pretest import audit
+     info=audit(self.upgrades,review['id'])
+     if info['fingerprint']!=review['fingerprint']:raise ValueError('Candidate changed; review again.')
+     manager=getattr(self.runtime,'_manager',None)
+     record=manager.get_module('workflow_intelligence') if manager else None
+     if not record or not record.get('enabled') or not record.get('instance'):raise ValueError('Enable Workflows & Learning first.')
+     run=record['instance'].owner_action('start',workflow='self_upgrade_pretest',goal='candidate '+review['id'])
+     QMessageBox.information(dialog,'Pretest queued','Run '+run['id']+' — view actual results in Workflows & Learning. Nothing installed.')
+    except (ValueError,OSError,RuntimeError,PermissionError,KeyError) as exc:
+     QMessageBox.warning(dialog,'Pretest unavailable',str(exc))
+   pretest.clicked.connect(confirm_pretest)
    export.clicked.connect(lambda checked=False:confirm_export(False))
    branch.clicked.connect(lambda checked=False:confirm_export(True))
    dialog.exec()

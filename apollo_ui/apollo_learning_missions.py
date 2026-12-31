@@ -18,6 +18,7 @@ import time
 from urllib.parse import urlsplit
 import weakref
 import uuid
+import apollo_odyssey as odyssey
 
 MIN_INTERVAL = 30
 MAX_INTERVAL = 3600
@@ -122,9 +123,18 @@ class MissionStore:
             self.db.execute("BEGIN IMMEDIATE")
             columns = {r[1] for r in self.db.execute("PRAGMA table_info(missions)")}
             for name, definition in (("practice", "INTEGER NOT NULL DEFAULT 0"),
-                                     ("target_node_id", "INTEGER"), ("idle_only", "INTEGER NOT NULL DEFAULT 0")):
+                                     ("target_node_id", "INTEGER"), ("idle_only", "INTEGER NOT NULL DEFAULT 0"),
+                                     ("odyssey", "INTEGER NOT NULL DEFAULT 0")):
                 if name not in columns:
                     self.db.execute(f"ALTER TABLE missions ADD COLUMN {name} {definition}")
+            odyssey.initialise(self.db)
+
+    def odyssey_status(self):
+        with self.lock:
+            return odyssey.snapshot(self.db, time.time())
+
+    def odyssey_control(self, action, **options):
+        return odyssey.control(self, action, **options)
 
     def close(self):
         with self.lock:
@@ -224,8 +234,11 @@ class MissionStore:
         if owner_confirmed is not True:
             raise PermissionError("Pausing a mission requires owner approval.")
         with self.lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
             item = self._mission(mid)
-            if item["state"] in ACTIVE:
+            if item["odyssey"]:
+                self.db.execute("UPDATE odyssey SET state='paused' WHERE id=1 AND current_mission_id=? AND state='active'", (mid,))
+            if item["state"] in ACTIVE and not (item["odyssey"] and item["state"] == "STOP_REQUESTED"):
                 # A slow web step is permitted to finish and commit, then scheduling stops.
                 self.db.execute(
                     "UPDATE missions SET state='PAUSED',autorun=0,updated_at=? WHERE id=?",
@@ -238,7 +251,10 @@ class MissionStore:
         if owner_confirmed is not True:
             raise PermissionError("Resuming learning requires explicit owner approval.")
         with self.lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
             item = self._mission(mid)
+            if item["odyssey"]:
+                raise ValueError("Resume this mission using Project Odyssey controls.")
             if item["state"] != "PAUSED":
                 raise ValueError("Only paused missions can resume. A stopped mission is final.")
             self.db.execute(
@@ -252,7 +268,10 @@ class MissionStore:
         if owner_confirmed is not True:
             raise PermissionError("Stop requires explicit owner instruction.")
         with self.lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
             item = self._mission(mid)
+            if item["odyssey"]:
+                self.db.execute("UPDATE odyssey SET state='stopped' WHERE id=1 AND current_mission_id=?", (mid,))
             if item["state"] not in TERMINAL:
                 self.db.execute(
                     "UPDATE missions SET state='STOP_REQUESTED',autorun=0,updated_at=? WHERE id=?",
@@ -265,12 +284,17 @@ class MissionStore:
     def stop_all(self, *, owner_confirmed=False):
         if owner_confirmed is not True:
             raise PermissionError("Owner must explicitly request stopping all missions.")
-        for item in self.list():
-            if item["state"] not in TERMINAL:
-                self.stop(item["id"], owner_confirmed=True)
+        with self.lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute("UPDATE odyssey SET state='stopped' WHERE id=1")
+            mids = [r[0] for r in self.db.execute(
+                "SELECT id FROM missions WHERE state NOT IN ('COMPLETED','STOPPED','BLOCKED')")]
+            for mid in mids:
+                self.db.execute("UPDATE missions SET state='STOP_REQUESTED',autorun=0,updated_at=? WHERE id=?", (utc(), mid))
+                self._event(mid, "stop_requested", "Owner stopped all missions, including Odyssey.")
         return self.list()
 
-    def pick(self, *, owner, now=None):
+    def pick(self, *, owner, now=None, allow_odyssey=True):
         """Choose at most one due job using an expiring cross-process lease."""
         now = now or time.time()
         with self.lock, self.db:
@@ -279,7 +303,7 @@ class MissionStore:
             self.db.execute("BEGIN IMMEDIATE")
             candidates = self.db.execute(
                 "SELECT * FROM missions WHERE state='RUNNING' AND autorun=1 AND web_allowed=1"
-                " AND next_due<=? ORDER BY next_due,id LIMIT 20", (now,)
+                " AND odyssey=0 AND next_due<=? ORDER BY next_due,id LIMIT 20", (now,)
             ).fetchall()
             for row in candidates:
                 from apollo_idle_learning import idle_ready
@@ -311,6 +335,14 @@ class MissionStore:
                 )
                 self._event(mid, "step_started", "Source research batch reserved")
                 return dict(row)
+            candidate = odyssey.candidate(self, now) if allow_odyssey else None
+            if candidate is not None:
+                mid = candidate["id"]
+                odyssey.charge(self.db, now)
+                self.db.execute("UPDATE missions SET next_due=?,lease_owner=?,lease_until=?,updated_at=? WHERE id=?",
+                                (now+candidate["interval_seconds"],owner,now+240,utc(),mid))
+                self._event(mid, "step_started", "Odyssey research attempt reserved (daily budget charged).")
+                return candidate
         return None
 
     def record(self, mid, query, result=None, error=None, *, owner):
@@ -342,6 +374,9 @@ class MissionStore:
             success = bool(result and count>0 and saved.get("saved")
                            and filename.startswith("learning_missions/")
                            and not error)
+            if item["odyssey"]:
+                # A successful Odyssey batch must reference at least one public HTTPS source.
+                success = success and bool(safe_public_https_urls(sources))
             if not success:
                 count = 0
                 filename = ""
@@ -395,6 +430,8 @@ class MissionStore:
                     self._event(mid, "practice_backoff", "No new grounded notes in three passes; wait one hour, then revisit topic gaps.")
                 elif after["state"] == "RUNNING" and after["no_new_steps"] >= 3:
                     self._finish(mid,"BLOCKED","No new source URLs over three cycles; avoid endless repetition.")
+                if item["odyssey"]:
+                    odyssey.reconcile(self, time.time())
         return self.status(mid)
 
     def _finish(self, mid, state, error=""):
@@ -463,6 +500,7 @@ class MissionStore:
             )]
             for mid in mids:
                 self._finish(mid,"STOPPED")
+            odyssey.reconcile(self, time.time())
             return mids
 
     def recover(self):
@@ -484,6 +522,7 @@ class MissionStore:
             for row in rows:
                 self._finish(row["id"],"BLOCKED",
                              "Worker failed before saving a valid receipt: "+str(error)[:300])
+            odyssey.reconcile(self, time.time())
 
     def reports(self, mid=None):
         with self.lock:
@@ -519,13 +558,14 @@ class MissionService:
     """Single shared process worker; app and Chat read/write same database."""
 
     def __init__(self, root, *, executor=None, memory=False, auto_thread=True,
-                 practitioner=None, memory_sink=None):
+                 practitioner=None, memory_sink=None, odyssey_ready=None):
         self.root = Path(root).resolve()
         self._temp = tempfile.TemporaryDirectory() if memory else None
         self.store = MissionStore(self._temp.name if memory else self.root)
         self.executor = executor
         self.practitioner = practitioner
         self.memory_sink = memory_sink
+        self.odyssey_ready = odyssey_ready or (lambda: True)
         self.lock = threading.RLock()
         self._wake = threading.Event()
         self._shutdown = threading.Event()
@@ -586,10 +626,25 @@ class MissionService:
             # Never burn through pending missions while the Tool Manager loads.
             return None
         self._index_pending()
-        item=self.store.pick(owner=self.owner_id)
+        # The production adapter also checks other active owner work. Do not
+        # acquire external service locks inside the mission SQLite transaction.
+        allow_odyssey = self.odyssey_ready() if self.store.odyssey_status()["state"] == "active" else False
+        item=self.store.pick(owner=self.owner_id, allow_odyssey=allow_odyssey)
         if item is None:
             return None
         mid=item["id"]
+        if item.get("odyssey"):
+            from apollo_idle_learning import idle_ready
+            ready = self.odyssey_ready()
+            with self.store.lock, self.store.db:
+                self.store.db.execute("BEGIN IMMEDIATE")
+                if (not ready or not idle_ready() or self._shutdown.is_set()
+                        or odyssey.row(self.store.db)["state"] != "active"
+                        or self.store._mission(mid)["state"] != "RUNNING"):
+                    self.store.db.execute("UPDATE missions SET lease_owner='',lease_until=0 WHERE id=? AND lease_owner=?",
+                                          (mid,self.owner_id))
+                    self.store._event(mid, "odyssey_yielded", "Owner activity or programme control prevented dispatch.")
+                    return None
         step_no=item["completed_steps"]+item["failed_steps"]
         focus=SEARCH_TOPICS[step_no % len(SEARCH_TOPICS)]
         query=(item["goal"]+" "+focus)[:240]
@@ -671,21 +726,24 @@ class MissionService:
         # No destructive DB close while a slow network pass is still active.
 
 
-def shared_service(root, *, executor=None, validation=False, practitioner=None, memory_sink=None):
+def shared_service(root, *, executor=None, validation=False, practitioner=None, memory_sink=None, odyssey_ready=None):
     """One service for both Apollo apps and Chat in a single running process."""
     if validation:
         return MissionService(root, memory=True, auto_thread=False,executor=executor,
-                              practitioner=practitioner, memory_sink=memory_sink)
+                              practitioner=practitioner, memory_sink=memory_sink, odyssey_ready=odyssey_ready)
     key=str(Path(root).resolve()).casefold()
     with SERVICE_LOCK:
         obj=SERVICES.get(key)
         if obj is None or obj._shutdown.is_set():
             # A module disable/reload invalidates the old executor/permissions.
             # The new module will construct a fresh service from durable state.
-            obj=MissionService(root,executor=executor,practitioner=practitioner,memory_sink=memory_sink)
+            obj=MissionService(root,executor=executor,practitioner=practitioner,memory_sink=memory_sink,odyssey_ready=odyssey_ready)
             SERVICES[key]=obj
-        elif executor is not None:
-            obj.configure(executor)
+        else:
+            if odyssey_ready is not None:
+                obj.odyssey_ready = odyssey_ready
+            if executor is not None:
+                obj.configure(executor)
         if practitioner is not None:
             obj.practitioner = practitioner
         if memory_sink is not None:

@@ -90,9 +90,21 @@ def workflow_view(module,parent=None):
             recipes.blockSignals(False)
         if tabs.currentIndex()==2: knowledge.setPlainText(json.dumps(module.memory_map(),indent=2,ensure_ascii=False))
         if tabs.currentIndex()==3: curriculum.setPlainText(json.dumps(module.curriculum(),indent=2,ensure_ascii=False))
+    def update_scope(*_):
+        pretest=choice.currentData()=='self_upgrade_pretest'
+        goal.setPlaceholderText('candidate <32-character staged candidate ID>' if pretest else 'Research topic, saved-knowledge question or project goal')
+        for widget in (project,destination,web,index):
+            widget.setEnabled(not pretest)
+        if pretest:
+            project.setValue(0);destination.setCurrentIndex(0);web.setChecked(False);index.setChecked(False)
+    choice.currentIndexChanged.connect(update_scope);update_scope()
     def begin(recipe=None):
         try:
             kind=recipe['workflow'] if recipe else choice.currentData()
+            if kind=='self_upgrade_pretest':
+                from apollo_upgrade_pretest import candidate_id
+                ident=candidate_id(goal.text().strip())
+                if QMessageBox.question(page,'Approve candidate pretest','Run independent baseline and candidate tests in isolated Docker for '+ident+'? No installation or release.') != QMessageBox.Yes:return
             run=module.owner_action('start',workflow=kind,goal=goal.text(),web_allowed=web.isChecked(),index_memory=index.isChecked(),target_node_id=destination.currentData(),project_id=project.value() or None,recipe_id=recipe['id'] if recipe else None)
             reload()
             for i in range(run_list.count()):
@@ -126,3 +138,4 @@ def workflow_view(module,parent=None):
     approve.clicked.connect(lambda:review(True)); revoke.clicked.connect(lambda:review(False)); use.clicked.connect(lambda:begin(selected_recipe()) if selected_recipe() else None)
     route_button.clicked.connect(lambda:route_output.setPlainText(json.dumps(module.run('workflow_route',{'question':route_input.text()}),indent=2)))
     tabs.currentChanged.connect(lambda *_:reload()); timer=QTimer(page); timer.setInterval(1500); timer.timeout.connect(reload); timer.start(); reload(); return page
+

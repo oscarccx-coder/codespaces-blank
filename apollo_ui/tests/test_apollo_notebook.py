@@ -1,4 +1,5 @@
 """Notebook records real local receipts, never runs research or candidates."""
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -109,7 +110,7 @@ class NotebookTests(unittest.TestCase):
         suggestion=self.suggestions.add("proposal","Apollo memory plan","Improve Apollo memory","Evidence is preliminary")
         self.suggestions.add("question","Unrelated question","Restaurant plans","Ask owner")
         runtime=self.base/"storage"/"databases"/"apollo_runtime.db"
-        with sqlite3.connect(runtime) as db:
+        with closing(sqlite3.connect(runtime)) as db, db:
             db.executescript("CREATE TABLE goals(id INTEGER,title TEXT,status TEXT,priority INTEGER,updated_at TEXT);"
                              "CREATE TABLE initiative_goal_meta(goal_id INTEGER,desired_outcome TEXT,success_metric TEXT);")
             db.execute("INSERT INTO goals VALUES(1,'Apollo robotics research','active',70,'2026-12-30')")

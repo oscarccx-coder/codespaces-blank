@@ -84,7 +84,8 @@ def parse_self_upgrade(question, messages=()):
                 and messages[-1].get("status") == "complete" and messages[-2].get("role") == "user"
                 and messages[-2].get("status") == "complete"):
             topic = str(messages[-2].get("content", ""))
-            if (len(topic) <= 500 and "\n" not in topic and SELF.search(topic)
+            from apollo_conversation_reasoning import PLAN_ONLY
+            if (not PLAN_ONLY.search(topic) and len(topic) <= 500 and "\n" not in topic and SELF.search(topic)
                     and not re.search(r"\b(?:don't|do not|never|not your)\b", topic, re.I)
                     and not any(c in topic for c in ('"', '“', '”', '`'))):
                 return {"action": "start", "workflow": CANDIDATE,

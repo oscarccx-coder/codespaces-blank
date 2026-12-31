@@ -148,7 +148,7 @@ class UpgradeWorkflowTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
         self.source = self.base / "apollo_demo.py"
-        self.source.write_text("VALUE = 1\n", encoding="utf-8")
+        self.source.write_bytes(b"VALUE = 1\n")
         self.lab = Lab({"base_dir":self.base})
         self.workflow = Workflows({"base_dir":self.base, "validation":True})
         self.addCleanup(self.workflow.service.store.close)

@@ -1019,6 +1019,9 @@ class ChatWorkspace(QWidget):
     def _review_and_start(self, question, suggestion):
         from apollo_action_review import review_action
         from apollo_action_router import ROUTES
+        from dataclasses import replace
+        from apollo_conversation_reasoning import review_lines
+        suggestion = replace(suggestion,deductions=review_lines(question,self.session_store.messages(self.chat_id)))
         plan = review_action(self.window(),suggestion,question,self.action_router.projects())
         if plan is None:
             self.status.setText("Plan not approved. Nothing started; draft retained.")
@@ -1182,6 +1185,21 @@ class ChatWorkspace(QWidget):
                 return True
             history = self.session_store.messages(self.chat_id)
             last_receipt = ((history[-1].get("metadata") or {}).get("action_receipt") if history else None)
+            if last_receipt == receipt and receipt["route"] == "self_upgrade_candidate" and re.fullmatch(r"(?:pre[- ]?test|test it|test the candidate|start testing|test your upgrade)[.!]?",question,re.I):
+                if not self._action_availability():
+                    return True
+                try:
+                    result = self.action_router.control(receipt,"status")
+                    stages = {s["name"]:s["result"] for s in result["stages"] if s["state"]=="DONE"}
+                    if not stages.get("verify",{}).get("contract_passed"):
+                        raise ValueError("Candidate is not ready for pretesting. Check its status first.")
+                    ident = stages["upgrade_candidate"]["candidate_id"]
+                    self._review_and_start(question,Proposal("self_upgrade_pretest","candidate "+ident,
+                        "Pre-test Apollo candidate","Compare current code and the exact staged candidate in Docker.",
+                        "Saved candidate receipt"))
+                except (ValueError,RuntimeError,KeyError,PermissionError,OSError) as exc:
+                    self.status.setText("Pretest unavailable: "+str(exc)[:300])
+                return True
             if last_receipt == receipt and receipt["route"] in ("self_upgrade_plan","foundry_plan") and re.fullmatch(
                     r"(?:start coding|start work|work on (?:the code|it)|implement (?:it|the plan)|go ahead|build it)[.!]?",question,re.I):
                 if not self._action_availability():

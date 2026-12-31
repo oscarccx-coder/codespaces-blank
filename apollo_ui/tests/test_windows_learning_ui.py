@@ -39,6 +39,34 @@ class LearningMissionsQtTests(unittest.TestCase):
         self.addCleanup(lambda: shiboken6.delete(window))
         return window
 
+
+    def test_odyssey_dialog_controls_require_consent_and_persist(self):
+        from PySide6.QtWidgets import QDialog
+        from apollo_odyssey_ui import show_odyssey
+        def interact(dialog):
+            consent=dialog.findChild(QCheckBox,"odyssey_web_consent")
+            enable=dialog.findChild(QPushButton,"odyssey_enable")
+            pause=dialog.findChild(QPushButton,"odyssey_pause")
+            resume=dialog.findChild(QPushButton,"odyssey_resume")
+            stop=dialog.findChild(QPushButton,"odyssey_stop")
+            self.assertFalse(enable.isEnabled())
+            consent.setChecked(True)
+            self.assertTrue(enable.isEnabled())
+            enable.click()
+            self.assertEqual(self.service.store.odyssey_status()["state"],"active")
+            pause.click()
+            self.assertEqual(self.service.store.odyssey_status()["state"],"paused")
+            self.assertFalse(resume.isEnabled())
+            consent.setChecked(True)
+            resume.click()
+            self.assertEqual(self.service.store.odyssey_status()["state"],"active")
+            stop.click()
+            self.assertEqual(self.service.store.odyssey_status()["state"],"stopped")
+            self.assertFalse(consent.isChecked())
+            return 0
+        with patch.object(QDialog,"exec",interact):
+            show_odyssey(self.service)
+
     def test_learning_window_click_creates_real_mission_and_stop(self):
         window=self.make_view(kind="learning")
         buttons=window.findChildren(QPushButton)

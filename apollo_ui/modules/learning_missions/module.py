@@ -11,11 +11,43 @@ class Module:
         self.root=Path(self.context.get("base_dir") or ".").resolve()
         self.validation=bool(self.context.get("validation"))
         self.service=shared_service(self.root,executor=self._research,validation=self.validation,
-                                    practitioner=self._practice, memory_sink=self._save_lesson)
+                                    practitioner=self._practice, memory_sink=self._save_lesson,
+                                    odyssey_ready=self._odyssey_ready)
 
     def _manager(self):
         runtime=self.context.get("runtime")
         return getattr(runtime,"_manager",None)
+
+    def _odyssey_ready(self):
+        """Yield to active tools, Foundry workers and due owner schedules."""
+        import time
+        from apollo_project_workers import MODEL_LOCK
+        runtime=self.context.get("runtime")
+        manager=self._manager()
+        try:
+            if manager is None or runtime.active_capabilities():
+                return False
+            records=manager.try_ui_records("project_studio","suggestion_center","learning_missions")
+            if records is None or not records.get("learning_missions",{}).get("enabled"):
+                return False
+            if not MODEL_LOCK.acquire(blocking=False):
+                return False
+            MODEL_LOCK.release()
+            foundry=records.get("project_studio",{})
+            if foundry.get("enabled") and foundry.get("instance"):
+                store=foundry["instance"].store
+                with store.lock:
+                    if store.conn.execute("SELECT 1 FROM tasks WHERE state='running' LIMIT 1").fetchone():
+                        return False
+            inbox=records.get("suggestion_center",{})
+            if inbox.get("enabled") and inbox.get("instance"):
+                if any(s["state"]=="active" and s["next_due"] is not None and s["next_due"]<=time.time()
+                       for s in inbox["instance"].schedules.list()):
+                    return False
+        except Exception:
+            # Modules can be unloading; defer instead of guessing they are idle.
+            return False
+        return True
 
     def _research(self,query,filename,limit):
         manager=self._manager()
@@ -94,6 +126,9 @@ class Module:
         # Tools intentionally read-only: no LLM may fabricate its own
         # owner_confirmed=True approval or spend ungranted web access.
         return [
+            {"name":"odyssey_status",
+             "description":"Read Project Odyssey standing goal, actual research progress and remaining daily budget. Cannot control or approve it.",
+             "parameters":{"type":"object","properties":{}}},
             {"name":"list_learning_missions",
              "description":"List actual saved Apollo research goals and progress without changing any mission.",
              "parameters":{"type":"object","properties":{}}},
@@ -104,6 +139,8 @@ class Module:
 
     def run(self,action,arguments):
         a=arguments or {}
+        if action=="odyssey_status":
+            return self.service.store.odyssey_status()
         if action=="list_learning_missions":
             return {"missions":self.service.store.list()}
         if action=="learning_mission_status":
