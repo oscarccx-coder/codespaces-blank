@@ -47,6 +47,10 @@ EXTRA = (
      "Owner opt-in, bounded idle public research; no unattended implementation or physical control."),
     ("memory", "Memory Bank · saved knowledge", ("memory_bank",), "Recall the notes I saved about our laboratory.",
      "Local saved records, not perfect recall or automatic model training."),
+    ("cognitive", "Cognitive Skills Lab · reasoning practice", ("cognitive_skills",), "Open Cognitive Skills Lab and choose Train & evaluate.",
+     "Nine synthetic text benchmarks, lessons, guided practice, independent retest and reusable methods; not a human IQ or proof of model-weight training."),
+    ("finetune", "Fine-tuning pilot preparation", ("cognitive_skills",), "Open Cognitive Skills Lab and choose Prepare fine-tuning pilot.",
+     "Synthetic datasets, independent split audit and hardware prerequisites only; no live model changes or training approval."),
     ("notebook", "Apollo Notebook · self documentation", ("apollo_notebook",), "Open the Notebook to review capabilities and proposals.",
      "Local documentation only; no code execution, research requests or changes to permissions."),
 )
@@ -322,11 +326,78 @@ def goal_entries(base):
     return found
 
 
+def cognitive_entries(base):
+    folder = safe_path(base, "storage", "reports", "cognitive_skills")
+    if not folder.is_dir():
+        return []
+    result = []
+    for path in sorted(folder.glob("*.json"), key=lambda p:p.stat().st_mtime, reverse=True)[:15]:
+        if path.is_symlink():
+            continue
+        data = read_json(path)
+        if not isinstance(data, dict) or data.get("state") != "complete":
+            continue
+        ident = str(data.get("run_id", ""))
+        if not re.fullmatch(r"[a-f0-9]{32}", ident) or path.stem != ident:
+            continue
+        domains = data.get("domains") or {}
+        if not isinstance(domains, dict):
+            continue
+        bullets = [f"Model: {data.get('model', 'unknown')}; protocol: {data.get('protocol', 'unknown')}."]
+        training = data.get("mode") == "cognitive_training"
+        comparison = data.get("comparison") if training else None
+        if isinstance(comparison,dict):
+            bullets.append(f"Baseline: {comparison.get('baseline_accuracy')}%; lesson-assisted: {comparison.get('guided_accuracy')}%; unaided fresh retest: {comparison.get('unaided_accuracy')}%.")
+            bullets.append("Guided in-context practice only, not weight training or human IQ. Differences on small samples do not establish retention.")
+            by_domain=comparison.get("domains") or {}
+            if isinstance(by_domain,dict):
+                for name, values in by_domain.items():
+                    if isinstance(values,dict):
+                        bullets.append(f"{name.replace('_',' ').title()}: baseline {values.get('baseline_correct')}/{values.get('total')}, guided {values.get('guided_correct')}/{values.get('total')}, unaided {values.get('unaided_correct')}/{values.get('total')}.")
+        else:
+            bullets.extend([f"Synthetic accuracy: {data.get('correct')}/{data.get('total')}; batch latency: {data.get('elapsed_seconds')} seconds.",
+                            "Text benchmark only; not a human IQ score or a claim of trained model weights."])
+            for name, score in domains.items():
+                if isinstance(score, dict):
+                    bullets.append(f"{name.replace('_',' ').title()}: {score.get('correct')}/{score.get('total')}.")
+        result.append(entry("cognitive:"+ident, "Cognitive training" if training else "Cognitive benchmark",
+                            "Apollo cognitive training session" if training else "Apollo cognitive assessment",
+                            "Completed guided practice and evaluation" if training else "Completed synthetic sample",
+                            "storage/reports/cognitive_skills/"+path.name,
+                            bullets, data.get("finished_at", "")))
+    return result
+
+
+def finetune_entries(base):
+    folder=safe_path(base,"storage","training","cognitive_finetune")
+    if not folder.is_dir(): return []
+    output=[]
+    for path in sorted(folder.glob("pilot-1-seed*-n*"),key=lambda p:p.stat().st_mtime,reverse=True)[:10]:
+        if path.is_symlink() or not path.is_dir() or not re.fullmatch(r"pilot-1-seed[0-9]+-n[0-9]+",path.name):
+            continue
+        manifest=path/"manifest.json"
+        if manifest.is_symlink() or not manifest.is_file(): continue
+        data=read_json(manifest)
+        if not isinstance(data,dict) or data.get("protocol")!="pilot-1": continue
+        summary=data.get("summary") or {}
+        counts=(summary.get("split_counts") or {}) if isinstance(summary,dict) else {}
+        if not isinstance(counts,dict): continue
+        output.append(entry("finetune:"+path.name,"Fine-tuning preparation","Apollo synthetic fine-tuning pilot",
+                            "Prepared manifest; training blocked",
+                            "storage/training/cognitive_finetune/"+path.name+"/manifest.json",
+                            [f"Train: {counts.get('train')}; validation: {counts.get('validation')}; held out: {counts.get('heldout')}.",
+                             "Run the independent audit before use. This is a preparation receipt, not model-training evidence.",
+                             "Base identity, CUDA, representative retention data, baseline and explicit approval remain required."],
+                            data.get("created_utc","")))
+    return output
+
+
 def collect(base,records):
     entries=[]; warnings=[]
     for module_id, reader in (("workflow_intelligence",workflow_entries),("learning_missions",learning_entries),("learning_missions",odyssey_entries),
                               ("project_studio",foundry_entries),("self_improvement_lab",proposal_entries),
-                              ("suggestion_center",suggestion_entries),("suggestion_center",goal_entries)):
+                              ("suggestion_center",suggestion_entries),("suggestion_center",goal_entries),
+                              ("cognitive_skills",cognitive_entries),("cognitive_skills",finetune_entries)):
         if not enabled(records,module_id):
             warnings.append(module_id+": disabled or unavailable; past notebook notes retained.")
             continue

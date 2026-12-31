@@ -1,0 +1,9 @@
+{
+  "id": "cognitive_skills",
+  "name": "Apollo Cognitive Skills Lab",
+  "version": "1.2.0",
+  "entrypoint": "module.py",
+  "class": "Module",
+  "description": "Guided cognitive practice, independent evaluations, reusable lessons, and safe fine-tuning pilot preparation.",
+  "ui": {"enabled": true, "title": "Cognitive Skills Lab", "default_placement": "apps"}
+}
