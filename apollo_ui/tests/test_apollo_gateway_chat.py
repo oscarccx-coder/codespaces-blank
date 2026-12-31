@@ -121,7 +121,7 @@ class GatewayChatTests(unittest.TestCase):
 
     def test_send_dispatches_before_local_context_and_rejection_keeps_draft(self):
         host = SimpleNamespace(busy=False, io_busy=False, composer=Mock(), backend=Mock(),
-                               _send_gateway_prompt=Mock(), _handle_action_request=Mock(return_value=False), _send_self_upgrade=Mock(return_value=False), effective_inference_backend=lambda: "gateway")
+                               _send_gateway_prompt=Mock(), _send_local_clock_or_report=Mock(return_value=False), _handle_action_request=Mock(return_value=False), _send_self_upgrade=Mock(return_value=False), effective_inference_backend=lambda: "gateway")
         host.composer.text.return_value = self.job.text
         host.backend.currentData.return_value = "gateway"
         method("send")(host)

@@ -6,6 +6,8 @@ import sqlite3
 import threading
 import uuid
 
+from apollo_report_clock import local_stamp, message_stamp
+
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -122,14 +124,17 @@ class ChatStore:
                 " ORDER BY c.pinned DESC,c.updated_at DESC,c.rowid DESC LIMIT 300", params).fetchall()
             return [dict(r) for r in rows]
 
-    def add_message(self, chat_id, role, content, status="complete", metadata=None):
+    def add_message(self, chat_id, role, content, status="complete", metadata=None, *, _original_created_at=None):
         if role not in ("user", "assistant") or status not in ("complete", "streaming", "stopped", "failed", "interrupted"):
             raise ValueError("Invalid message role/status.")
         self.chat(chat_id)
         ident = self._id()
+        metadata = dict(metadata or {})
+        if _original_created_at is None:
+            metadata["logged_at"] = local_stamp()
         with self.lock, self.conn:
             self.conn.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?)",
-                              (ident, chat_id, role, str(content), status, json.dumps(metadata or {}), now()))
+                              (ident, chat_id, role, str(content), status, json.dumps(metadata), _original_created_at or now()))
             self.conn.execute("UPDATE chats SET updated_at=? WHERE id=?", (now(), chat_id))
             if role == "user" and self.conn.execute("SELECT title FROM chats WHERE id=?", (chat_id,)).fetchone()[0] == "New chat":
                 self.conn.execute("UPDATE chats SET title=? WHERE id=?",
@@ -140,11 +145,20 @@ class ChatStore:
         if status not in ("complete", "streaming", "stopped", "failed", "interrupted"):
             raise ValueError("Invalid message status.")
         with self.lock, self.conn:
-            if metadata is None:
-                self.conn.execute("UPDATE messages SET content=?,status=? WHERE id=?", (content, status, ident))
-            else:
-                self.conn.execute("UPDATE messages SET content=?,status=?,metadata=? WHERE id=?",
-                                  (content, status, json.dumps(metadata), ident))
+            row = self.conn.execute("SELECT status,metadata FROM messages WHERE id=?", (ident,)).fetchone()
+            if row is None:
+                return
+            previous = json.loads(row["metadata"])
+            combined = dict(previous if metadata is None else metadata)
+            # Model/worker metadata is not a trusted time source. Preserve the
+            # start stamp during streaming and record the completion clock once.
+            combined.pop("logged_at", None)
+            if row["status"] == "streaming" and status != "streaming":
+                combined["logged_at"] = local_stamp()
+            elif "logged_at" in previous:
+                combined["logged_at"] = previous["logged_at"]
+            self.conn.execute("UPDATE messages SET content=?,status=?,metadata=? WHERE id=?",
+                              (content, status, json.dumps(combined), ident))
 
     def messages(self, chat_id):
         with self.lock:
@@ -205,7 +219,8 @@ class ChatStore:
                 break
             metadata = dict(message["metadata"])
             metadata["attachments"] = [attachment_map[i] for i in metadata.get("attachments", []) if i in attachment_map]
-            self.add_message(new_id, message["role"], message["content"], message["status"], metadata)
+            self.add_message(new_id, message["role"], message["content"], message["status"], metadata,
+                             _original_created_at=message["created_at"])
         return (new_id, attachment_map) if return_mapping else new_id
 
     def preference(self, key, default=""):
@@ -240,7 +255,7 @@ class ChatStore:
                                "attachments": self.attachments(chat_id=chat_id)}, indent=2, ensure_ascii=False)
         pieces = ["# " + chat["title"], "", "Model preference: " + (chat["model"] or "Apollo default"), ""]
         for m in messages:
-            pieces += ["## " + ("You" if m["role"] == "user" else "Apollo") + " · " + m["status"], "", m["content"], ""]
+            pieces += ["## " + ("You" if m["role"] == "user" else "Apollo") + " · " + m["status"] + " · " + message_stamp(m), "", m["content"], ""]
         return "\n".join(pieces)
 
     def close(self):

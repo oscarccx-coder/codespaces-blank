@@ -133,7 +133,7 @@ class ConversationTests(unittest.TestCase):
         method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "send")
         ns = {}
         exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), "exec"), ns)
-        host = SimpleNamespace(busy=False, io_busy=False, composer=Mock(), _handle_action_request=Mock(return_value=False), _send_self_upgrade=Mock(return_value=True),
+        host = SimpleNamespace(busy=False, io_busy=False, composer=Mock(), _send_local_clock_or_report=Mock(return_value=False), _handle_action_request=Mock(return_value=False), _send_self_upgrade=Mock(return_value=True),
                                effective_inference_backend=Mock(), _send_gateway_prompt=Mock())
         host.composer.text.return_value = "Upgrade yourself"
         ns["send"](host)
