@@ -24,7 +24,7 @@ MAX_DOCUMENT = 12 * 1024 * 1024
 MAX_ENTRIES = 3000
 SCAN_LIMIT = 250
 SELF = re.compile(r"\b(?:apollo|zss laboratories|zss labs|self[- ](?:improvement|upgrade|learning)|yourself|your(?: own)? (?:code|software|memory|reasoning|capabilities|performance)|local ai assistant)\b", re.I)
-SELF_WORKFLOWS = {"self_upgrade_plan", "self_upgrade_candidate", "configuration_audit", "application_benchmark"}
+SELF_WORKFLOWS = {"self_upgrade_pretest", "self_upgrade_plan", "self_upgrade_candidate", "configuration_audit", "application_benchmark"}
 
 EXAMPLES = {
     "foundry_plan": "Plan a desktop booking application.",
@@ -35,6 +35,7 @@ EXAMPLES = {
     "knowledge_brief": "Summarise what you have learned about your memory system.",
     "self_upgrade_plan": "Plan ways to improve your own conversation tracking.",
     "self_upgrade_candidate": "Develop a candidate upgrade for your own chat memory.",
+    "self_upgrade_pretest": "Pre-test candidate <32-character candidate ID>.",
     "configuration_audit": "Audit your configuration and permissions.",
     "application_benchmark": "Benchmark your reasoning performance.",
     "foundry_assessment": "Assess the readiness of my selected Foundry project.",
@@ -42,6 +43,8 @@ EXAMPLES = {
 EXTRA = (
     ("chat", "Main Chat · conversation and work review", (), "Explain an idea, then ask Apollo to review a work plan.",
      "Conversation context and explicit work approval; model answers may be wrong."),
+    ("odyssey", "Project Odyssey · continuing research", ("learning_missions",), "Open Learning Missions and enable Project Odyssey.",
+     "Owner opt-in, bounded idle public research; no unattended implementation or physical control."),
     ("memory", "Memory Bank · saved knowledge", ("memory_bank",), "Recall the notes I saved about our laboratory.",
      "Local saved records, not perfect recall or automatic model training."),
     ("notebook", "Apollo Notebook · self documentation", ("apollo_notebook",), "Open the Notebook to review capabilities and proposals.",
@@ -52,6 +55,7 @@ DEPENDENCIES = {
     "learning": ("training_module",), "knowledge_brief": ("memory_bank",),
     "self_upgrade_plan": ("self_improvement_lab",), "self_upgrade_candidate": ("self_improvement_lab",),
     "foundry_assessment": ("project_studio",),
+    "self_upgrade_pretest": ("self_improvement_lab",),
 }
 
 
@@ -174,6 +178,11 @@ def workflow_entries(base):
             verification=stages.get("verify",{})
             if verification.get("contract_passed") is True:
                 bullets.append("Recorded check: " + str(verification.get("summary") or "Workflow verification contract passed."))
+            if kind == "self_upgrade_pretest":
+                check=stages.get("pretest",{})
+                bullets.append("Candidate pretest: "+str(check.get("status","not run"))+". "+str(check.get("summary","")))
+                if check.get("candidate_id"): bullets.append("Candidate ID: "+str(check["candidate_id"]))
+                bullets.append("A passing narrow regression test does not approve installation or release.")
             if kind in ("research_report","deep_research_report"):
                 evidence=stages.get("synthesis",{})
                 if verification.get("contract_passed") is True:
@@ -224,6 +233,27 @@ def learning_entries(base):
                         "Source-linked practice, not proof",f"Learning mission #{ident}, batch {step}",bullets,""))
                 except (ValueError,TypeError,KeyError):continue
     return found
+
+
+def odyssey_entries(base):
+    db=open_db(base,"apollo_learning_missions.db")
+    if db is None: return []
+    with closing(db):
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='odyssey'").fetchone():
+            return []
+        from apollo_odyssey import snapshot
+        import time
+        info=snapshot(db,time.time())
+        if info["state"]=="disabled" and not info.get("last") and not info.get("current"): return []
+        bullets=[info["directive"],"Next research track: "+info["domain"],
+                 "Review milestone: "+info["review_milestone"],"Question for owner: "+info["next_question"],
+                 f"Daily attempts: {info['daily_attempts']}/{info['daily_limit']}.",
+                 "Research only; no physical control, spending, or automatic software installation."]
+        for k in ("current","last"):
+            item=info.get(k)
+            if item: bullets.append(f"{k.title()} mission #{item['id']}: {item['title']} · {item['state']} · {item['completed_steps']} saved batches.")
+        if info["last_error"]: bullets.append("Last error: "+info["last_error"])
+        return [entry("odyssey:1","Persistent research","Project Odyssey",info["state"],"Learning Missions · Odyssey ledger",bullets,"")]
 
 
 def foundry_entries(base):
@@ -294,7 +324,7 @@ def goal_entries(base):
 
 def collect(base,records):
     entries=[]; warnings=[]
-    for module_id, reader in (("workflow_intelligence",workflow_entries),("learning_missions",learning_entries),
+    for module_id, reader in (("workflow_intelligence",workflow_entries),("learning_missions",learning_entries),("learning_missions",odyssey_entries),
                               ("project_studio",foundry_entries),("self_improvement_lab",proposal_entries),
                               ("suggestion_center",suggestion_entries),("suggestion_center",goal_entries)):
         if not enabled(records,module_id):
