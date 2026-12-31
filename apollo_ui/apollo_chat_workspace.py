@@ -996,6 +996,8 @@ class ChatWorkspace(QWidget):
             self.status.setText("Work control failed: " + str(exc)[:300])
 
     def _record_action_turn(self, question, answer, receipt, plan=None):
+        from apollo_report_clock import timestamp_report
+        answer = timestamp_report(answer)
         self.save_options(); self.draft_timer.stop()
         self.session_store.add_message(self.chat_id, "user", question, metadata={"backend":"local_action_router"})
         metadata = {"backend":"local_action_router", "action_receipt":receipt}
@@ -1274,6 +1276,8 @@ class ChatWorkspace(QWidget):
         self.draft_timer.stop()
         self.session_store.add_message(self.chat_id, "user", question, metadata={"backend": "local_owner_workflow"})
         answer, receipt = dispatch(command, module)
+        from apollo_report_clock import timestamp_report
+        answer = timestamp_report(answer)
         metadata = {"backend": "local_owner_workflow"}
         if receipt:
             metadata["self_upgrade"] = receipt
@@ -1289,10 +1293,65 @@ class ChatWorkspace(QWidget):
         self.owner.speak_apollo_reply(answer)
         return True
 
+    def _send_local_clock_or_report(self, question):
+        """Resolve direct clock and progress requests without inference or tools execution."""
+        from apollo_report_clock import (clock_intent, live_clock_reply, progress_intent,
+                                         latest_work_receipt, progress_report, cognitive_status)
+        if self.pending_attachments or self.include_canvas.isChecked():
+            return False
+        intent = clock_intent(question)
+        if intent:
+            answer = live_clock_reply(intent)
+        elif progress_intent(question):
+            summary = None
+            unavailable = False
+            cognitive = None
+            if not self.session_store.temporary:
+                kind, receipt = latest_work_receipt(self.session_store.messages(self.chat_id))
+                try:
+                    if kind == "action":
+                        result = self.action_router.control(receipt, "status")
+                        summary = self.action_router.summary(receipt, result)
+                    elif kind == "upgrade":
+                        from apollo_self_upgrade_chat import dispatch
+                        record = self.owner.module_manager.get_module("workflow_intelligence")
+                        module = record.get("instance") if record and record.get("enabled") else None
+                        summary, verified = dispatch({"action": "status", "run_id": receipt["id"]}, module)
+                        if not verified:
+                            summary = None
+                            unavailable = True
+                except (ValueError, RuntimeError, KeyError, PermissionError, OSError):
+                    unavailable = True
+                try:
+                    cognitive = cognitive_status(self.owner.module_manager.get_module("cognitive_skills"))
+                except (ValueError, RuntimeError, KeyError, PermissionError, OSError):
+                    cognitive = "Cognitive Skills: current status unavailable."
+            answer = progress_report(summary, unavailable=unavailable,
+                                     temporary=self.session_store.temporary, cognitive=cognitive)
+        else:
+            return False
+        self.save_options(); self.draft_timer.stop()
+        metadata = {"backend": "local_report_clock"}
+        self.session_store.add_message(self.chat_id, "user", question, metadata=metadata)
+        self.session_store.add_message(self.chat_id, "assistant", answer, metadata=metadata)
+        self.current_text = ""; self.packet = {}; self.activities = []
+        self._loading = True; self.composer.clear(); self._loading = False
+        self.session_store.update_chat(self.chat_id, draft="")
+        self.render(); self.refresh_sources(); self.refresh_chats()
+        self.activity.setPlainText("Local operating-system clock / read-only work receipt. No model or network request.")
+        self.status.setText("Timestamped local response.")
+        if not self.session_store.temporary:
+            if hasattr(self.owner, "hub_recent_chat"):
+                self.owner.hub_recent_chat.setText("Apollo: " + answer[:220])
+            self.owner.speak_apollo_reply(answer)
+        return True
+
     def send(self):
         if self.busy or self.io_busy:
             return
         question = self.composer.text().strip()
+        if question and self._send_local_clock_or_report(question):
+            return
         if question and self._handle_action_request(question):
             return
         if question and self._send_self_upgrade(question):
@@ -1480,11 +1539,12 @@ class ChatWorkspace(QWidget):
         messages = self.session_store.messages(self.chat_id)
         self._desktop_recent = [(m["id"], m["role"], m["content"][-4000:]) for m in messages[-6:]]
         self._action_token = secrets.token_hex(16)
+        from apollo_report_clock import message_stamp
         chunks = []
         for message in messages:
             role = "You" if message["role"] == "user" else "Apollo"
             metadata = message["metadata"]
-            badges = [metadata.get("model", ""), "" if message["status"] == "complete" else message["status"]]
+            badges = [message_stamp(message), metadata.get("model", ""), "" if message["status"] == "complete" else message["status"]]
             content = message["content"]
             # References become internal links only through this trusted renderer.
             body = markdown_html(content)
