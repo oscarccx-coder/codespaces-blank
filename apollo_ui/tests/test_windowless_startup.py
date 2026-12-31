@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 import tempfile
+from types import ModuleType
 import unittest
 from unittest.mock import Mock, patch
 import wave
@@ -74,7 +75,7 @@ class CustomAudioTests(unittest.TestCase):
 
     def test_storage_is_local_and_ignored(self):
         self.assertEqual(custom_sound_path(ROOT), ROOT / "storage/media/startup/startup.wav")
-        self.assertIn("apollo_ui/storage/", (ROOT.parent / ".gitignore").read_text())
+        self.assertIn("apollo_ui/storage/", (ROOT.parent / ".gitignore").read_text(encoding="utf-8"))
 
 
 class SplashTests(unittest.TestCase):
@@ -118,12 +119,16 @@ class SplashTests(unittest.TestCase):
             owner = QWidget()
             effect = MagicMock()
             sound_type = MagicMock(return_value=effect)
+            # QtMultimedia is optional on headless Linux. Inject the imported
+            # module, not a hardware-dependent PySide attribute.
+            multimedia = ModuleType("PySide6.QtMultimedia")
+            multimedia.QSoundEffect = sound_type
             with patch.object(apollo_startup, "available_custom_sound", return_value=path), \
                     patch.object(apollo_startup, "startup_chime") as original, \
-                    patch("PySide6.QtMultimedia.QSoundEffect", sound_type):
+                    patch.dict(sys.modules, {"PySide6.QtMultimedia": multimedia}):
                 sound = StartupSound(owner, __import__("time").monotonic())
                 original.assert_not_called()
-                self.assertEqual(effect.setSource.call_args.args[0].toLocalFile(), str(path))
+                self.assertTrue(Path(effect.setSource.call_args.args[0].toLocalFile()).samefile(path))
                 sound.stop()
                 effect.stop.assert_called_once()
             owner.close()
@@ -185,15 +190,15 @@ class WiringTests(unittest.TestCase):
                                         cwd=temp, timeout=20,
                                         env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
                 self.assertEqual(result.returncode, 0)
-                self.assertEqual((root / "handoff.ok").read_text(), "handoff finished")
+                self.assertEqual((root / "handoff.ok").read_text(encoding="utf-8"), "handoff finished")
 
     def test_no_cmd_in_normal_shortcut_or_vbs(self):
-        shortcut = (ROOT / "Setup/create_shortcuts.ps1").read_text()
+        shortcut = (ROOT / "Setup/create_shortcuts.ps1").read_text(encoding="utf-8")
         self.assertIn(".venv\\Scripts\\pythonw.exe", shortcut)
         self.assertIn("Target=$pythonw", shortcut)
         self.assertIn("launch_apollo.pyw", shortcut)
         self.assertNotIn('Target="02_START_APOLLO.bat"', shortcut)
-        vbs = (ROOT / "Apollo.vbs").read_text()
+        vbs = (ROOT / "Apollo.vbs").read_text(encoding="utf-8")
         self.assertIn(".venv\\Scripts\\pythonw.exe", vbs)
         self.assertNotIn("cmd.exe", vbs.lower())
         self.assertIn("launch_apollo.pyw", vbs)
@@ -229,15 +234,18 @@ class WiringTests(unittest.TestCase):
                     capture_output=True, text=True, timeout=20)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             metadata = json.loads(result.stdout)
-            self.assertEqual(Path(metadata["target"]), pythonw)
-            self.assertEqual(metadata["args"], f'-E "{launcher}"')
-            self.assertEqual(Path(metadata["working"]), base)
+            # The shell can expand 8.3 path aliases to long names.
+            self.assertTrue(Path(metadata["target"]).samefile(pythonw))
+            self.assertTrue(metadata["args"].startswith('-E "'))
+            self.assertTrue(metadata["args"].endswith('"'))
+            self.assertTrue(Path(metadata["args"][4:-1]).samefile(launcher))
+            self.assertTrue(Path(metadata["working"]).samefile(base))
 
     def test_main_is_imported_only_after_splash_and_handoff_precedes_intro(self):
-        launcher = (ROOT / "launch_apollo.pyw").read_text()
+        launcher = (ROOT / "launch_apollo.pyw").read_text(encoding="utf-8")
         self.assertLess(launcher.index("splash.show()"), launcher.index("import main"))
         self.assertIn("main.main(app=app, splash=splash)", launcher)
-        tree = ast.parse((ROOT / "main.py").read_text())
+        tree = ast.parse((ROOT / "main.py").read_text(encoding="utf-8"))
         main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
         code = ast.unparse(main)
         self.assertLess(code.index("splash.finish(win)"), code.index("intro.begin()"))
