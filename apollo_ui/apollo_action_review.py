@@ -25,6 +25,12 @@ def review_action(parent, suggestion, original, projects):
     request.setReadOnly(True); request.setMaximumHeight(75)
     request.setAccessibleName("Original owner request")
     layout.addWidget(QLabel("Your request")); layout.addWidget(request)
+    if suggestion.deductions:
+        evidence = QPlainTextEdit("\n".join(suggestion.deductions))
+        evidence.setReadOnly(True); evidence.setMaximumHeight(94)
+        evidence.setAccessibleName("Conversation evidence and deductions")
+        layout.addWidget(QLabel("What Apollo worked out (review, not verified facts)"))
+        layout.addWidget(evidence)
     route = QComboBox()
     route.setObjectName("apolloActionRoute")
     for key, entry in ROUTES.items():
