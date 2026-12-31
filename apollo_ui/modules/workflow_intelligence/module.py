@@ -36,6 +36,20 @@ class Module:
     def _execute(self,run,stage):
         from apollo_practice import study,memory_document,decode_object
         results={s['name']:s['result'] for s in run['stages'] if s['state']=='DONE'}; kind=run['workflow']
+        if kind == 'self_upgrade_pretest' and stage != 'output':
+            from apollo_self_upgrade import SelfUpgradeStore
+            from apollo_upgrade_pretest import candidate_id, audit, pretest
+            store = SelfUpgradeStore(self.root)
+            if stage == 'pretest_audit':
+                return audit(store,candidate_id(run['goal']))
+            if stage == 'pretest':
+                return pretest(store,results['pretest_audit'])
+            if stage == 'verify':
+                receipt=results['pretest']
+                current=audit(store,candidate_id(run['goal']))
+                if current['fingerprint']!=receipt['fingerprint']: raise ValueError('Candidate drifted since pretesting.')
+                return receipt
+            raise ValueError('Unknown candidate pretest stage.')
         if kind in ('self_upgrade_plan','self_upgrade_candidate') and stage != 'output':
             from apollo_self_upgrade import SelfUpgradeStore, sha
             from apollo_upgrade_workflow import make_plan, stage_candidate, verify_candidate
@@ -110,7 +124,7 @@ class Module:
                     'summary':'Actual static checks and source-matched Docker history assessed; '+readiness['reason']}
         if stage=='output':
             verification=results['verify']
-            if verification.get('contract_passed') is not True: raise ValueError('Verification contract did not pass.')
+            if verification.get('contract_passed') is not True and kind != 'self_upgrade_pretest': raise ValueError('Verification contract did not pass.')
             if kind=='research_brief': body=memory_document({'id':run['id'],'goal':run['goal']},1,results['study']).replace('Mission #','Workflow #')
             elif kind in ('research_report','deep_research_report'):
                 from apollo_research_report import report_body
