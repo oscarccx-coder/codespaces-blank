@@ -49,6 +49,8 @@ EXTRA = (
      "Local saved records, not perfect recall or automatic model training."),
     ("cognitive", "Cognitive Skills Lab · reasoning practice", ("cognitive_skills",), "Open Cognitive Skills Lab and choose Train & evaluate.",
      "Nine synthetic text benchmarks, lessons, guided practice, independent retest and reusable methods; not a human IQ or proof of model-weight training."),
+    ("finetune", "Fine-tuning pilot preparation", ("cognitive_skills",), "Open Cognitive Skills Lab and choose Prepare fine-tuning pilot.",
+     "Synthetic datasets, independent split audit and hardware prerequisites only; no live model changes or training approval."),
     ("notebook", "Apollo Notebook · self documentation", ("apollo_notebook",), "Open the Notebook to review capabilities and proposals.",
      "Local documentation only; no code execution, research requests or changes to permissions."),
 )
@@ -366,12 +368,36 @@ def cognitive_entries(base):
     return result
 
 
+def finetune_entries(base):
+    folder=safe_path(base,"storage","training","cognitive_finetune")
+    if not folder.is_dir(): return []
+    output=[]
+    for path in sorted(folder.glob("pilot-1-seed*-n*"),key=lambda p:p.stat().st_mtime,reverse=True)[:10]:
+        if path.is_symlink() or not path.is_dir() or not re.fullmatch(r"pilot-1-seed[0-9]+-n[0-9]+",path.name):
+            continue
+        manifest=path/"manifest.json"
+        if manifest.is_symlink() or not manifest.is_file(): continue
+        data=read_json(manifest)
+        if not isinstance(data,dict) or data.get("protocol")!="pilot-1": continue
+        summary=data.get("summary") or {}
+        counts=(summary.get("split_counts") or {}) if isinstance(summary,dict) else {}
+        if not isinstance(counts,dict): continue
+        output.append(entry("finetune:"+path.name,"Fine-tuning preparation","Apollo synthetic fine-tuning pilot",
+                            "Prepared manifest; training blocked",
+                            "storage/training/cognitive_finetune/"+path.name+"/manifest.json",
+                            [f"Train: {counts.get('train')}; validation: {counts.get('validation')}; held out: {counts.get('heldout')}.",
+                             "Run the independent audit before use. This is a preparation receipt, not model-training evidence.",
+                             "Base identity, CUDA, representative retention data, baseline and explicit approval remain required."],
+                            data.get("created_utc","")))
+    return output
+
+
 def collect(base,records):
     entries=[]; warnings=[]
     for module_id, reader in (("workflow_intelligence",workflow_entries),("learning_missions",learning_entries),("learning_missions",odyssey_entries),
                               ("project_studio",foundry_entries),("self_improvement_lab",proposal_entries),
                               ("suggestion_center",suggestion_entries),("suggestion_center",goal_entries),
-                              ("cognitive_skills",cognitive_entries)):
+                              ("cognitive_skills",cognitive_entries),("cognitive_skills",finetune_entries)):
         if not enabled(records,module_id):
             warnings.append(module_id+": disabled or unavailable; past notebook notes retained.")
             continue

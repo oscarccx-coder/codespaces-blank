@@ -102,3 +102,13 @@ python -m unittest discover -s tests -p test_apollo_notebook.py -v
 ```
 
 Real Ollama and Windows GUI smoke tests require the owner's local environment.
+
+## Main-model fine-tuning preparation (V1.2)
+
+The **Prepare fine-tuning pilot (no model changes)** control generates and
+audits a private, independently labelled 720-item pilot with 36 task families,
+plus a read-only hardware/configuration preflight. It intentionally does not
+train weights, download packages or promote a model. See
+[APOLLO_FINE_TUNING_MASTER_PLAN.md](APOLLO_FINE_TUNING_MASTER_PLAN.md) for the
+full phased strategy, data admission gates, QLoRA candidate recipe and
+rollback requirements.

@@ -66,6 +66,8 @@ class Module:
         return [
             tool("skill_guide","Read nine cognitive skill methods and examples for Apollo's current task.",
                  {"skill":{"type":"string","enum":list(SKILLS)}}),
+            tool("finetune_preflight","Read local hardware and proposed isolated adapter configuration. No downloads, installs, training or model changes."),
+            tool("prepare_finetune_pilot","Generate and audit the private synthetic fine-tuning pilot (720 items), with independent family-level splits. Does not start training."),
             tool("training_curriculum","Read worked examples and reusable training procedures for all nine cognitive skills.",
                  {"skill":{"type":"string","enum":list(SKILLS)}}),
             tool("start_training","Start a bounded local training session: independent baseline, guided practice with correction, held-out guided evaluation and unaided retest. Does not modify model weights.",
@@ -84,7 +86,8 @@ class Module:
 
     def _make_client(self):
         from ollama_client import OllamaClient
-        config=json.loads((self.base/"config.json").read_text(encoding="utf-8"))
+        from apollo_config import ApolloConfigStore
+        config=ApolloConfigStore(self.base).load()
         url=local_endpoint(config.get("ollama_url","http://127.0.0.1:11434"))
         model=str(config.get("model") or "").strip()
         if not model: raise ValueError("Configure a local model in Apollo first.")
@@ -324,6 +327,15 @@ class Module:
         a=arguments or {}
         if action=="skill_guide": return {"skills":curriculum(a.get("skill")),"notice":NOTICE}
         if action=="training_curriculum": return {"lessons":curriculum(a.get("skill")),"notice":TRAINING_NOTICE}
+        if action=="finetune_preflight":
+            from apollo_finetune_preflight import system_probe, candidate_recipe, GATES
+            return {"training_gate":"BLOCKED","blocking_requirements":list(GATES),
+                    "system":system_probe(self.base),"recipe":candidate_recipe()}
+        if action=="prepare_finetune_pilot":
+            from apollo_finetune_preflight import prepare_pilot
+            with self.lock:
+                if self.active: return {"state":"busy","run_id":self.active["run_id"]}
+                return prepare_pilot(self.base)
         if action=="start_training": return self.start_training(a.get("rounds",2),a.get("index_methods",True))
         if action=="apply_operation": return {"result":apply_operation(a["operation"],a["values"])}
         if action=="start_assessment": return self.start()
@@ -338,7 +350,7 @@ class Module:
         items=generate_items(seed=42)
         assert len(items)==18
         assert score(items,{i["id"]:i["answer"] for i in items})["correct"]==18
-        assert len(self.tools())==9
+        assert len(self.tools())==11
         return "Cognitive skills contracts passed (no model invoked)."
 
     def close(self):
@@ -371,7 +383,9 @@ class Module:
         index=QPushButton("Add methods to knowledge")
         for control in (run,train,rounds,stop): row.addWidget(control)
         root.addLayout(row)
+        prep=QPushButton("Prepare fine-tuning pilot (no model changes)")
         root.addWidget(index)
+        root.addWidget(prep)
         progress=QProgressBar()
         progress.setRange(0,100)
         root.addWidget(progress)
@@ -389,7 +403,12 @@ class Module:
                 manager=self._manager() or (ui_context or {}).get("module_manager")
                 if not manager: raise RuntimeError("Module manager unavailable.")
                 result=manager.execute("cognitive_skills",action,arguments or {})
-                status.setText(json.dumps(result,ensure_ascii=False)[:400])
+                if action=="prepare_finetune_pilot" and result.get("valid"):
+                    counts=result["summary"]["split_counts"]
+                    status.setText(f"Pilot audited: {counts['train']} train / {counts['validation']} validation / {counts['heldout']} held out. "
+                                   f"Saved in {result['path']}. Weight training blocked pending data, GPU, baseline and approval gates.")
+                else:
+                    status.setText(json.dumps(result,ensure_ascii=False)[:400])
             except Exception as exc: status.setText(str(exc)[:400])
             refresh()
         def refresh():
@@ -399,6 +418,7 @@ class Module:
             train.setEnabled(not busy)
             rounds.setEnabled(not busy)
             index.setEnabled(not busy)
+            prep.setEnabled(not busy)
             stop.setEnabled(busy)
             if report.get("mode")=="cognitive_training":
                 total=max(1,report.get("total_stages",1))
@@ -448,6 +468,7 @@ class Module:
         train.clicked.connect(lambda:fire("start_training",{"rounds":rounds.value()}))
         stop.clicked.connect(lambda:fire("stop_assessment"))
         index.clicked.connect(lambda:fire("index_knowledge"))
+        prep.clicked.connect(lambda:fire("prepare_finetune_pilot"))
         timer=QTimer(page)
         timer.timeout.connect(refresh)
         timer.start(1000)
