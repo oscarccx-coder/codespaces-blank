@@ -30,6 +30,11 @@ REGISTRY={
   ('verify','verifier',('questions','answers'),'Grade exact results'),('output','librarian',('verify',),'Save measured results')]},
  'configuration_audit':{'title':'Read-only configuration audit','web':False,'stages':[
   ('settings','auditor',(),'Inspect allowlisted settings'),('verify','verifier',('settings',),'Summarise redacted findings'),('output','integrator',('verify',),'Save audit report')]},
+ 'self_upgrade_pretest':{'title':'Apollo candidate pretest','web':False,'stages':[
+  ('pretest_audit','auditor',(),'Verify exact staged candidate and test coverage'),
+  ('pretest','tester',('pretest_audit',),'Run baseline and candidate in isolated Docker'),
+  ('verify','verifier',('pretest',),'Record limited test evidence'),
+  ('output','integrator',('verify',),'Save pretest report')]},
  'self_upgrade_plan':{'title':'Apollo self-upgrade plan','web':False,'stages':[
   ('upgrade_audit','auditor',(),'Inspect eligible Apollo source'),('upgrade_plan','architect',('upgrade_audit',),'Design a bounded change'),
   ('verify','verifier',('upgrade_plan',),'Check plan source hash'),('output','integrator',('verify',),'Save plan report')]},
@@ -97,8 +102,11 @@ class WorkflowStore:
             preceding.add(name)
         goal=text(goal,1000,5)
         if type(web_allowed) is not bool or type(index_memory) is not bool: raise ValueError('Permissions must be explicit booleans.')
-        if workflow in ('self_upgrade_plan','self_upgrade_candidate') and (web_allowed or index_memory or project_id is not None):
+        if workflow in ('self_upgrade_plan','self_upgrade_candidate','self_upgrade_pretest') and (web_allowed or index_memory or project_id is not None or target_node_id is not None):
             raise PermissionError('Self-upgrade is a local-only Developer Lab workflow; no web, memory indexing or external project.')
+        if workflow=='self_upgrade_pretest':
+            from apollo_upgrade_pretest import candidate_id
+            candidate_id(goal)
         if REGISTRY[workflow]['web'] and not web_allowed: raise PermissionError('Public research needs explicit web authorisation.')
         for value in (project_id,target_node_id):
             if value is not None and (type(value) is not int or value<1): raise ValueError('Choose a positive existing project/node ID.')
