@@ -10,7 +10,7 @@ import json
 import random
 import secrets
 
-VERSION = "1.0"
+VERSION = "1.1"
 SKILLS = {
     "logical_reasoning": ("Logical reasoning", "Separate premises from conclusions; follow implications, reject contradictions and identify what cannot be inferred.", "Check whether a conclusion necessarily follows rather than whether it sounds plausible."),
     "verbal_comprehension": ("Verbal comprehension", "Resolve word meaning and relations; preserve negation, quantifiers and distinctions in requests.", "Restate the user's intended meaning and distinguish ambiguous alternatives."),
@@ -61,13 +61,15 @@ def apply_operation(operation, values):
 def _item(rng, skill, index):
     a, b, c = rng.sample(range(2, 30), 3)
     token = lambda: "".join(rng.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(7))
+    key = None
     if skill == "logical_reasoning":
-        # Synthetic symbols avoid outside knowledge.
+        # Fresh symbols, with the same three deductive problem types.
+        l,m,n,x = rng.sample("ABCDEFGHIJKLMNOPQRSTUVWXYZ",4)
         case = rng.randrange(3)
         q, ans = [
-            ("All L are M. All M are N. Object X is L. Must X be N? Answer yes/no/unknown.", "yes"),
-            ("All L are M. No M are N. Object X is L. Is X N? Answer yes/no/unknown.", "no"),
-            ("All L are M. Some M are N. Object X is L. Is X N? Answer yes/no/unknown.", "unknown"),
+            (f"All {l} are {m}. All {m} are {n}. Object {x} is {l}. Must {x} be {n}? Answer yes/no/unknown.", "yes"),
+            (f"All {l} are {m}. No {m} are {n}. Object {x} is {l}. Is {x} {n}? Answer yes/no/unknown.", "no"),
+            (f"All {l} are {m}. Some {m} are {n}. Object {x} is {l}. Is {x} {n}? Answer yes/no/unknown.", "unknown"),
         ][case]
     elif skill == "verbal_comprehension":
         pair = rng.choice([("scarce", "abundant"), ("expand", "contract"), ("conceal", "reveal"),
@@ -78,6 +80,7 @@ def _item(rng, skill, index):
         rng.shuffle(distractors)
         q = f"Which word is the opposite of '{word}'? Choose exactly one: {', '.join(distractors)}."
         ans = opposite
+        key = "antonym:" + word
     elif skill == "numerical_reasoning":
         c = min(c, a*b)
         q = f"A batch contains {a} boxes of {b} parts each. {c} parts are removed in total. How many remain?"
@@ -109,24 +112,26 @@ def _item(rng, skill, index):
         ans="yes" if a%2==0 and b%2==0 else "no"
     else:
         raise ValueError("Unknown skill")
-    return {"id": f"Q{index:02d}", "skill": skill, "question": q, "answer": ans}
+    return {"id": f"Q{index:02d}", "skill": skill, "question": q, "answer": ans,
+            "item_key": skill + ":" + (key or q)}
 
 
-def generate_items(*, seed=None, per_skill=2):
+def generate_items(*, seed=None, per_skill=2, exclude=()):
     if type(per_skill) is not int or not 1 <= per_skill <= 3:
         raise ValueError("1–3 items per skill are supported")
     seed = secrets.randbits(96) if seed is None else seed
     rng = random.Random(seed)
     items = []
+    excluded=set(exclude)
     for skill in SKILLS:
         seen = set()
         for attempt in range(100):
             if len(seen) == per_skill:
                 break
             item = _item(rng, skill, 0)
-            if item["question"] in seen:
+            if item["item_key"] in seen or item["item_key"] in excluded:
                 continue
-            seen.add(item["question"])
+            seen.add(item["item_key"])
             items.append(item)
         if len(seen) != per_skill:
             raise RuntimeError("Could not generate distinct synthetic exercises")
