@@ -47,6 +47,8 @@ EXTRA = (
      "Owner opt-in, bounded idle public research; no unattended implementation or physical control."),
     ("memory", "Memory Bank · saved knowledge", ("memory_bank",), "Recall the notes I saved about our laboratory.",
      "Local saved records, not perfect recall or automatic model training."),
+    ("cognitive", "Cognitive Skills Lab · reasoning practice", ("cognitive_skills",), "Open Cognitive Skills Lab and run a local assessment.",
+     "Nine synthetic text benchmarks and reusable methods; not a human IQ or proof of general proficiency."),
     ("notebook", "Apollo Notebook · self documentation", ("apollo_notebook",), "Open the Notebook to review capabilities and proposals.",
      "Local documentation only; no code execution, research requests or changes to permissions."),
 )
@@ -322,11 +324,41 @@ def goal_entries(base):
     return found
 
 
+def cognitive_entries(base):
+    folder = safe_path(base, "storage", "reports", "cognitive_skills")
+    if not folder.is_dir():
+        return []
+    result = []
+    for path in sorted(folder.glob("*.json"), key=lambda p:p.stat().st_mtime, reverse=True)[:15]:
+        if path.is_symlink():
+            continue
+        data = read_json(path)
+        if not isinstance(data, dict) or data.get("state") != "complete":
+            continue
+        ident = str(data.get("run_id", ""))
+        if not re.fullmatch(r"[a-f0-9]{32}", ident) or path.stem != ident:
+            continue
+        domains = data.get("domains") or {}
+        if not isinstance(domains, dict):
+            continue
+        bullets = [f"Model: {data.get('model', 'unknown')}; protocol: {data.get('protocol', 'unknown')}.",
+                   f"Synthetic accuracy: {data.get('correct')}/{data.get('total')}; batch latency: {data.get('elapsed_seconds')} seconds.",
+                   "Text benchmark only; not a human IQ score or a claim of trained model weights."]
+        for name, score in domains.items():
+            if isinstance(score, dict):
+                bullets.append(f"{name.replace('_',' ').title()}: {score.get('correct')}/{score.get('total')}.")
+        result.append(entry("cognitive:"+ident, "Cognitive benchmark", "Apollo cognitive assessment",
+                            "Completed synthetic sample", "storage/reports/cognitive_skills/"+path.name,
+                            bullets, data.get("finished_at", "")))
+    return result
+
+
 def collect(base,records):
     entries=[]; warnings=[]
     for module_id, reader in (("workflow_intelligence",workflow_entries),("learning_missions",learning_entries),("learning_missions",odyssey_entries),
                               ("project_studio",foundry_entries),("self_improvement_lab",proposal_entries),
-                              ("suggestion_center",suggestion_entries),("suggestion_center",goal_entries)):
+                              ("suggestion_center",suggestion_entries),("suggestion_center",goal_entries),
+                              ("cognitive_skills",cognitive_entries)):
         if not enabled(records,module_id):
             warnings.append(module_id+": disabled or unavailable; past notebook notes retained.")
             continue

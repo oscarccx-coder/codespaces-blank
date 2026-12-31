@@ -22,6 +22,7 @@ MODULE_GROUPS = {
     "self_improvement_lab": "Coding",
     "growth_lab": "Coding",
     "reasoning_director": "Memory & Learning",
+    "cognitive_skills": "Memory & Learning",
     "learning_missions": "Memory & Learning",
     "neuromap": "Memory & Learning",
     "suggestion_center": "Everyday",

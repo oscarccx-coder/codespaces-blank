@@ -1,0 +1,9 @@
+{
+  "id": "cognitive_skills",
+  "name": "Apollo Cognitive Skills Lab",
+  "version": "1.0.0",
+  "entrypoint": "module.py",
+  "class": "Module",
+  "description": "Original model cognitive exercises, independently scored profiles, reusable reasoning procedures and local knowledge integration.",
+  "ui": {"enabled": true, "title": "Cognitive Skills Lab", "default_placement": "apps"}
+}
