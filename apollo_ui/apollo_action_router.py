@@ -154,10 +154,59 @@ def parse_model_proposal(answer, source):
     return validate_proposal(proposal)
 
 
+# Explicit owner boundaries and advice questions are not dispatch requests.
+# Keep this narrowly scoped: "build an app, do not modify core files" is a valid
+# bounded build, whereas "do not start a project" forbids the dispatch itself.
+_NO_DISPATCH = re.compile(
+    r"\b(?:do not|don['’]t|never|must not|should not|please don['’]t)\s+"
+    r"(?:(?:automatically|actually|yet)\s+)?"
+    r"(?:start|begin|launch|initiate|create|open|queue|run|activate|dispatch|execute)\s+"
+    r"(?:(?:a|an|the|any|new|another|this|that|actual|real|background)\s+)*"
+    r"(?:project|work(?:\s+order)?|mission|task|workflow|foundry|research(?:\s+mission)?)\b",
+    re.I,
+)
+_DISCUSSION = re.compile(
+    r"\b(?:let['’]s\s+(?:just\s+)?discuss|(?:only|just)\s+(?:discuss|talk about)|"
+    r"discussion\s+only|discuss\s+the\s+idea|talk\s+through\s+the\s+idea|"
+    r"(?:show|present|explain)\s+(?:me\s+)?(?:the|your|a)\s+plan\s+before\s+(?:starting|beginning))\b",
+    re.I,
+)
+_ADVICE_QUESTION = re.compile(
+    r"\b(?:what\s+(?:would|should)\s+(?:you|we|i)\b|"
+    r"what\s+can\s+you\s+deduce\b|what\s+do\s+you\s+think\b|"
+    r"how\s+(?:would|should)\s+(?:you|we|i)\b|"
+    r"can\s+i\s+(?:complete|finish|afford|build|make)\b)",
+    re.I,
+)
+
+def conversation_only_reason(question):
+    """Conservative owner-text veto, independent of model or stale chat state."""
+    text = str(question or "").strip()
+    if _NO_DISPATCH.search(text) or re.search(
+        r"\b(?:do not|don['’]t|never)\s+(?:start|begin|proceed|execute)\s*(?:yet|anything)?[.!?]*\s*$",
+        text, re.I,
+    ):
+        return "Owner explicitly withheld work dispatch."
+    if _DISCUSSION.search(text):
+        return "Owner requested discussion or a conversational plan before starting."
+    if "?" in text and _ADVICE_QUESTION.search(text):
+        return "Owner asked for advice or reasoning, not execution."
+    return ""
+
+
+def resolve_action_proposal(suggestion, fallback, *, forced=False):
+    """A valid model 'chat' result is authoritative over keyword suggestions.
+
+    Manual work-plan requests may still use an editable fallback. A model
+    failure can explicitly return a fallback proposal; it is never approval.
+    """
+    return fallback if suggestion is None and forced else suggestion
+
+
 def heuristic_proposal(question, messages=(), *, forced=False):
     """Offline suggestion only. Fall back to editable review, never execution."""
     raw = str(question or "").strip()
-    if not raw:
+    if not raw or conversation_only_reason(raw):
         return None
     pretest = re.fullmatch(r"(?:please )?(?:pre[- ]?test|test) candidate ([a-f0-9]{32})[.!]?",raw,re.I)
     if pretest:
@@ -177,6 +226,8 @@ def heuristic_proposal(question, messages=(), *, forced=False):
         prior = heuristic_proposal(topic,(),forced=False)
         if prior:
             scope = " ".join([topic, *constraints])
+            if conversation_only_reason(scope):
+                return None
             route = prior.route
             if EXPLICIT_BUILD.search(raw) and not PLAN_ONLY.search(scope):
                 route = {"foundry_plan":"foundry_build","self_upgrade_plan":"self_upgrade_candidate"}.get(route,route)
@@ -218,6 +269,8 @@ def should_offer_plan(question, messages=()):
     """Keep ordinary short questions conversational; interpret work-like prose."""
     q = str(question or "").strip()
     if not q or len(q) > 6000 or re.fullmatch(r"(?:hi|hello|hey|thanks|thank you|ok|okay|nice)[.!?]?",q,re.I):
+        return False
+    if conversation_only_reason(q):
         return False
     # Existing exact maintenance/control commands retain their explicit handlers.
     if re.match(r"^(?:status|pause|resume|stop|list|show)\s+(?:workflow|learning mission|practice|self-upgrade)\b",q,re.I):
@@ -278,10 +331,12 @@ class ActionRouter:
         except (RuntimeError, KeyError, OSError):
             return []
 
-    def start(self, proposal, *, owner_confirmed=False):
+    def start(self, proposal, *, owner_confirmed=False, original_request=None):
         if owner_confirmed is not True:
             raise PermissionError("Only the owner can approve an action proposal.")
         p = validate_proposal(proposal)
+        if conversation_only_reason(original_request) or conversation_only_reason(p.goal):
+            raise PermissionError("The owner requested conversation, not work dispatch. Submit a new explicit work request to start.")
         route, module_name = p.route, ROUTES[p.route][1]
         module = self.module(module_name)
         if route in {"foundry_plan", "foundry_build"}:

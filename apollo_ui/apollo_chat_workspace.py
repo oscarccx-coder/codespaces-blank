@@ -1018,9 +1018,12 @@ class ChatWorkspace(QWidget):
 
     def _review_and_start(self, question, suggestion):
         from apollo_action_review import review_action
-        from apollo_action_router import ROUTES
+        from apollo_action_router import ROUTES, conversation_only_reason
         from dataclasses import replace
         from apollo_conversation_reasoning import review_lines
+        if conversation_only_reason(question):
+            self.status.setText("Discussion only. No work was started.")
+            return
         suggestion = replace(suggestion,deductions=review_lines(question,self.session_store.messages(self.chat_id)))
         plan = review_action(self.window(),suggestion,question,self.action_router.projects())
         if plan is None:
@@ -1031,7 +1034,7 @@ class ChatWorkspace(QWidget):
             self.status.setText("Tools are disabled. Nothing started.")
             return
         try:
-            receipt, result = self.action_router.start(plan,owner_confirmed=True)
+            receipt, result = self.action_router.start(plan,owner_confirmed=True,original_request=question)
             answer = ("**Approved work order**\n\n" + self.action_router.summary(receipt,result) +
                       "\n\nUse the live work panel or open " + ROUTES[plan.route][0] +
                       ". Pause or stop at a safe operation boundary. No release is approved by this plan.")
@@ -1064,7 +1067,11 @@ class ChatWorkspace(QWidget):
     def _begin_action_interpretation(self, question, forced=False):
         if not self._action_availability():
             return
-        from apollo_action_router import (heuristic_proposal, planner_messages, parse_model_proposal)
+        from apollo_action_router import (heuristic_proposal, planner_messages, parse_model_proposal,
+                                          conversation_only_reason, resolve_action_proposal)
+        if conversation_only_reason(question):
+            self.status.setText("Discussion only. Send the message normally; no work was started.")
+            return
         from urllib.parse import urlsplit
         from apollo_project_workers import MODEL_LOCK
         import threading
@@ -1146,18 +1153,14 @@ class ChatWorkspace(QWidget):
             if gateway is not None:
                 gateway.set_chat_in_progress(False)
             suggestion, warning = result
+            suggestion = resolve_action_proposal(suggestion, fallback, forced=forced)
             if suggestion is None:
-                if forced or inferred is not None:
-                    suggestion = fallback
-                elif remote:
-                    self.status.setText("The model did not identify an action. Review work plan to choose one, or send with Understand work requests off.")
-                    return
-                else:
-                    # Ordinary chat continues without another planning pass.
-                    self.io_busy = False
-                    self._bypass_action_review = True
-                    QTimer.singleShot(0,self.send)
-                    return
+                # A model's valid chat decision beats keyword inference. Do not
+                # run a second planning pass or expose mutating tools this turn.
+                self.io_busy = False
+                self._bypass_action_review = question
+                QTimer.singleShot(0,self.send)
+                return
             if warning:
                 from dataclasses import replace
                 suggestion = replace(suggestion,understanding=(suggestion.understanding + " " + warning)[:600])
@@ -1293,9 +1296,13 @@ class ChatWorkspace(QWidget):
         if self.busy or self.io_busy:
             return
         question = self.composer.text().strip()
-        if question and self._handle_action_request(question):
+        from apollo_action_router import conversation_only_reason
+        conversational = bool(conversation_only_reason(question) or
+                              (question and getattr(self, "_bypass_action_review", False) == question))
+        self._bypass_action_review = False
+        if question and not conversational and self._handle_action_request(question):
             return
-        if question and self._send_self_upgrade(question):
+        if question and not conversational and self._send_self_upgrade(question):
             return
         if self.effective_inference_backend() == "gateway":
             self._send_gateway_prompt(question)
@@ -1305,8 +1312,9 @@ class ChatWorkspace(QWidget):
         if not question:
             return
         from apollo_workflows import route_request
-        routing = route_request(question, tools=self.tools_check.isChecked(), temporary=self.session_store.temporary)
-        mode = routing['mode'] if self.mode.currentText() == 'Auto' else self.mode.currentText()
+        routing = ({'mode': 'Chat', 'reason': 'Conversation only; work and tools suppressed'} if conversational else
+                   route_request(question, tools=self.tools_check.isChecked(), temporary=self.session_store.temporary))
+        mode = 'Chat' if conversational else (routing['mode'] if self.mode.currentText() == 'Auto' else self.mode.currentText())
         if mode in ("Web research", "Deep research") and not self.tools_check.isChecked():
             self.status.setText("Enable Tools for web research, or choose Chat for a model-only answer.")
             return
@@ -1326,13 +1334,15 @@ class ChatWorkspace(QWidget):
                     memory = self.owner.module_manager.execute("memory_bank", "knowledge_context", {"query": question, "limit": 4, "max_chars": 3000})
                 except Exception as exc:
                     self.status.setText("Saved memory unavailable: " + str(exc)[:140])
-            if chat["tools"] and hasattr(self.owner, "_apply_integrated_chat_learning"):
+            if chat["tools"] and not conversational and hasattr(self.owner, "_apply_integrated_chat_learning"):
                 self.owner._apply_integrated_chat_learning(question)
         config = self.owner.config
         self.packet = build_chat_context(self.session_store, self.chat_id, question,
             personality_instruction(config.get("sarcasm_level", 2)), memory,
             max_chars=max(6000, int(config.get("num_ctx", 8192)) * 3),
             canvas=self.canvas.toPlainText(), canvas_enabled=self.include_canvas.isChecked())
+        if conversational:
+            self.packet["messages"][0]["content"] += "\nAnswer conversationally. No work is authorised. Do not claim to have used tools, created files, or started tasks."
         if mode == "Web research":
             self.packet["messages"][-1]["content"] = "Search the web and cite real sources for this request: " + self.packet["messages"][-1]["content"]
         elif mode == "Coding":
@@ -1354,7 +1364,7 @@ class ChatWorkspace(QWidget):
         self.activity.setPlainText("Started model: " + client.model + ('\nAuto route: '+mode+' · '+routing['reason'] if self.mode.currentText() == 'Auto' else ''))
         self.status.setText("Working · " + str(self.packet["history_messages"]) + " earlier messages · " + str(len(self.packet["sources"])) + " sources" +
             (" · " + " ".join(self.packet["warnings"]) if self.packet["warnings"] else ""))
-        manager = ScopedChatManager(self.owner.module_manager) if chat["tools"] and not self.session_store.temporary else None
+        manager = ScopedChatManager(self.owner.module_manager) if chat["tools"] and not self.session_store.temporary and not conversational else None
         self.task = ChatTask(client, self.packet["messages"], manager,
                              owner_text=question, work_mode=mode)
         self.owner.chat_task = self.task
