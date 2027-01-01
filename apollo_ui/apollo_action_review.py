@@ -5,7 +5,9 @@ def review_action(parent, suggestion, original, projects):
     from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
         QLineEdit, QPlainTextEdit, QCheckBox, QPushButton, QMessageBox)
     from dataclasses import replace
-    from apollo_action_router import ROUTES, PROJECT_ROUTES, PUBLIC_ROUTES, validate_proposal
+    from apollo_action_router import ROUTES, PROJECT_ROUTES, PUBLIC_ROUTES, validate_proposal, conversation_only_reason
+    if conversation_only_reason(original):
+        return None
     dialog = QDialog(parent)
     dialog.setWindowTitle("Apollo · Review work plan")
     dialog.resize(650, 510)
@@ -88,7 +90,9 @@ def review_action(parent, suggestion, original, projects):
         start.setEnabled(False)
     def consent_changed(checked):
         try:
-            validate_proposal(selected())
+            proposal = validate_proposal(selected())
+            if conversation_only_reason(proposal.goal):
+                raise ValueError("Discussion-only goals cannot start work.")
         except ValueError:
             start.setEnabled(False)
         else:
@@ -97,7 +101,10 @@ def review_action(parent, suggestion, original, projects):
         if not consent.isChecked():
             return
         try:
-            approved.append(validate_proposal(selected()))
+            proposal = validate_proposal(selected())
+            if conversation_only_reason(proposal.goal):
+                raise ValueError("Discussion-only goals cannot start work.")
+            approved.append(proposal)
         except ValueError as exc:
             QMessageBox.warning(dialog,"Review work scope",str(exc))
             return
