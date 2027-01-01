@@ -1298,7 +1298,7 @@ class ChatWorkspace(QWidget):
         question = self.composer.text().strip()
         from apollo_action_router import conversation_only_reason
         conversational = bool(conversation_only_reason(question) or
-                              (question and self._bypass_action_review == question))
+                              (question and getattr(self, "_bypass_action_review", False) == question))
         self._bypass_action_review = False
         if question and not conversational and self._handle_action_request(question):
             return
