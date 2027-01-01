@@ -368,6 +368,43 @@ class WorkspaceQtTests(unittest.TestCase):
         self.assertEqual(self.view.composer.text(),question)
         self.assertEqual(self.view.session_store.messages(self.view.chat_id),[])
 
+    def test_explicit_discussion_bypasses_all_work_and_tools(self):
+        question = ("I am thinking about building a robotic arm. Let's discuss the idea, "
+                    "but do not start a project or create a work order.")
+        self.view.tools_check.setChecked(True)
+        self.view.auto_plan_check.setChecked(True)
+        # Even a stale manually selected Coding mode cannot override an owner veto.
+        self.view.mode.setCurrentText("Coding")
+        self.view.composer.setText(question)
+        with patch("apollo_action_review.review_action") as review, \
+             patch.object(self.view.action_router, "start") as start, \
+             patch.object(self.view, "_send_self_upgrade") as upgrade:
+            self.view.send()
+            self.pump()
+            review.assert_not_called()
+            start.assert_not_called()
+            upgrade.assert_not_called()
+        self.assertTrue(FakeClient.requests)
+        self.assertIn("No work is authorised", json.dumps(FakeClient.requests[-1]))
+        self.assertIsNone(self.view.current_action_receipt)
+
+    def test_model_chat_decision_overrides_keyword_fallback(self):
+        self.view.tools_check.setChecked(True)
+        self.view.auto_plan_check.setChecked(True)
+        question = "I want a program to arrange booking requests."
+        response = {"message": {"content": json.dumps({"route": "chat", "goal": "",
+                    "title": "", "understanding": "Ordinary conversation"})}}
+        self.view.composer.setText(question)
+        with patch.object(FakeClient, "chat_once", return_value=response, create=True), \
+             patch("apollo_action_review.review_action") as review, \
+             patch.object(self.view.action_router, "start") as start:
+            self.view.send()
+            self.pump()
+            review.assert_not_called()
+            start.assert_not_called()
+        self.assertTrue(FakeClient.requests)
+        self.assertIsNone(self.view.current_action_receipt)
+
     def test_auto_routing_fetches_sources_preserves_model_and_tools_boundary(self):
         self.view.mode.setCurrentText('Auto'); self.view.tools_check.setChecked(True); calls=[]
         def execute(module,action,args):
