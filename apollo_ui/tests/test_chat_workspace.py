@@ -357,7 +357,7 @@ class WorkspaceQtTests(unittest.TestCase):
     def test_work_request_opens_review_and_cancel_retains_draft(self):
         self.view.tools_check.setChecked(True)
         self.view.auto_plan_check.setChecked(True)
-        question="I want a program to arrange booking requests."
+        question="I am thinking about a program to arrange booking requests."
         self.view.composer.setText(question)
         with patch("apollo_action_review.review_action",return_value=None) as review, \
              patch.object(self.view.action_router,"start") as start:
@@ -367,6 +367,27 @@ class WorkspaceQtTests(unittest.TestCase):
             start.assert_not_called()
         self.assertEqual(self.view.composer.text(),question)
         self.assertEqual(self.view.session_store.messages(self.view.chat_id),[])
+
+    def test_explicit_work_automatic_no_review_and_visible_receipt(self):
+        from apollo_auto_dispatch import automatic_proposal
+        self.view.tools_check.setChecked(True)
+        self.view.auto_plan_check.setChecked(True)
+        question = "Build a booking management app"
+        plan = automatic_proposal(question)
+        receipt = {"route": plan.route, "id": 1, "goal": plan.goal, "title": plan.title}
+        result = {"project_id": 1, "state": "MEETING", "summary": "Real adapter receipt"}
+        self.view.composer.setText(question)
+        with patch("apollo_action_review.review_action") as review, \
+             patch.object(self.view.action_router, "start_automatic", return_value=(plan, receipt, result)) as start, \
+             patch.object(self.view.action_router, "control", return_value=result):
+            self.view.send()
+            review.assert_not_called()
+            start.assert_called_once()
+            self.assertEqual(self.view.current_action_receipt, receipt)
+            self.assertEqual(self.view.composer.text(), "")
+            self.assertEqual(self.view.session_store.messages(self.view.chat_id)[-1]["metadata"]["authorization"],
+                             "direct_owner_request")
+        self.assertEqual(self.view.cognitive_panel.bars["curiosity"].maximum(), 100)
 
     def test_explicit_discussion_bypasses_all_work_and_tools(self):
         question = ("I am thinking about building a robotic arm. Let's discuss the idea, "
@@ -419,7 +440,7 @@ class WorkspaceQtTests(unittest.TestCase):
     def test_model_chat_decision_overrides_keyword_fallback(self):
         self.view.tools_check.setChecked(True)
         self.view.auto_plan_check.setChecked(True)
-        question = "I want a program to arrange booking requests."
+        question = "I am thinking about a program to arrange booking requests."
         response = {"message": {"content": json.dumps({"route": "chat", "goal": "",
                     "title": "", "understanding": "Ordinary conversation"})}}
         self.view.composer.setText(question)

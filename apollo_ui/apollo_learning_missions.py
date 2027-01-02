@@ -674,6 +674,15 @@ class MissionService:
         except Exception as exc:
             error=f"{type(exc).__name__}: {str(exc)[:500]}"
         self.store.record(mid,query,result,error,owner=self.owner_id)
+        status = self.store.status(mid)
+        if item.get("odyssey"):
+            # Use actual stored research counts, not an assistant's claims.
+            from apollo_cognitive_dynamics import CognitiveState
+            try:
+                saved = status["completed_steps"] > item["completed_steps"]
+                CognitiveState(self.store.root).observe("research_saved" if saved else "research_failed")
+            except (sqlite3.Error, ValueError, OSError):
+                pass
         self._index_pending()
         return self.store.status(mid)
 

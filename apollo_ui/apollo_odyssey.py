@@ -169,6 +169,10 @@ def candidate(store, now):
     index = info["cursor"]
     name, goal, _, _ = TRACKS[index % len(TRACKS)]
     focus = FOCI[(index // len(TRACKS)) % len(FOCI)]
+    # Drives change the evidence angle, never the approved domain rotation,
+    # consent, time, attempts, query destination or physical capabilities.
+    from apollo_cognitive_dynamics import curiosity_focus
+    focus = curiosity_focus(store.root) or focus
     # A fixed one-batch mission uses the same permission broker and evidence recorder.
     from apollo_learning_missions import utc
     stamp = utc()
