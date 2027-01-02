@@ -1155,7 +1155,7 @@ class ChatTask(QRunnable):
 
     def _recent_project_name(self):
         """Compatibility helper: resolve only named or adjacent scoped projects."""
-        current = str(self.owner_text if self.owner_text is not None else self._last_user_text())
+        current = str(self.owner_text if getattr(self, "owner_text", None) is not None else self._last_user_text())
         return self._project_update_target(current, self._workspace_projects())
 
     @staticmethod
@@ -1313,7 +1313,7 @@ class ChatTask(QRunnable):
 
     def _explicit_project_update(self):
         """Resolve only an explicit edit and an unambiguous real project target."""
-        current = str(self.owner_text if self.owner_text is not None else self._last_user_text()).strip()
+        current = str(self.owner_text if getattr(self, "owner_text", None) is not None else self._last_user_text()).strip()
         from apollo_action_router import conversation_only_reason
         if not current or conversation_only_reason(current):
             return None
@@ -1406,7 +1406,7 @@ class ChatTask(QRunnable):
         """Return a concrete real-file/project request from Chat or Workshop."""
         text = self._resolved_user_request().strip()
         from apollo_action_router import conversation_only_reason
-        owner_request = self.owner_text if self.owner_text is not None else self._last_user_text()
+        owner_request = self.owner_text if getattr(self, "owner_text", None) is not None else self._last_user_text()
         if not text or conversation_only_reason(owner_request) or conversation_only_reason(text):
             return ""
 
@@ -1565,7 +1565,7 @@ class ChatTask(QRunnable):
         """
         text = self._resolved_user_request().strip()
         from apollo_action_router import conversation_only_reason
-        owner_request = self.owner_text if self.owner_text is not None else self._last_user_text()
+        owner_request = self.owner_text if getattr(self, "owner_text", None) is not None else self._last_user_text()
         if not text or conversation_only_reason(owner_request) or conversation_only_reason(text):
             return ""
 
@@ -2611,7 +2611,7 @@ class ChatTask(QRunnable):
         text = self._resolved_user_request()
         lower = text.lower()
         from apollo_action_router import conversation_only_reason
-        owner_request = self.owner_text if self.owner_text is not None else self._last_user_text()
+        owner_request = self.owner_text if getattr(self, "owner_text", None) is not None else self._last_user_text()
         if conversation_only_reason(owner_request):
             return []
 
@@ -3052,14 +3052,14 @@ class ChatTask(QRunnable):
         if self._cancelled:
             return ""
         from apollo_action_router import conversation_only_reason
-        owner_request = self.owner_text if self.owner_text is not None else self._last_user_text()
+        owner_request = self.owner_text if getattr(self, "owner_text", None) is not None else self._last_user_text()
         if conversation_only_reason(owner_request):
             return self._normal_stream(self.messages)
         # Only the newest real user message can authorise a learning mission.
         # The model cannot start research by emitting tool JSON or pretending
         # to have permission. Chat and apps share the same persistent service.
         from apollo_learning_mission_chat import handle_command, parse_owner_command
-        owner_text = self.owner_text if self.owner_text is not None else self._last_user_text()
+        owner_text = self.owner_text if getattr(self, "owner_text", None) is not None else self._last_user_text()
         from apollo_workflow_chat import parse_workflow_command, handle_workflow_command
         if parse_workflow_command(owner_text) is not None:
             record = self.module_manager.get_module('workflow_intelligence') if self.module_manager else None
