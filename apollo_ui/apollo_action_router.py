@@ -361,6 +361,46 @@ class ActionRouter:
             run = module.owner_action("start",**options)
         return {"route":route,"id":run["id"],"goal":p.goal,"title":p.title}, run
 
+    def start_automatic(self, original_request, history=()):
+        """Trusted composer path: recompute grant from owner wording, not a model.
+
+        No proposal parameter, arbitrary app/ID, or configurable privileges.
+        Existing module adapters still own every actual side effect.
+        """
+        from apollo_auto_dispatch import automatic_proposal
+        proposal = automatic_proposal(original_request, history)
+        if proposal is None:
+            raise PermissionError("This request needs clarification or explicit review.")
+        receipt, result = self.start(proposal, owner_confirmed=True,
+                                     original_request=original_request)
+        return proposal, receipt, result
+
+    def start_automatic_continuation(self, original_request, history):
+        """Continue only the immediately preceding directly started Foundry plan."""
+        from apollo_auto_dispatch import automatic_proposal
+        from apollo_conversation_reasoning import PLAN_ONLY
+        if not re.fullmatch(r"(?:start coding|start work|implement (?:it|the plan)|build it)[.!]?",
+                            str(original_request).strip(), re.I):
+            raise PermissionError("Use an explicit owner build command.")
+        last = (history[-1] if history else {})
+        meta = last.get("metadata") or {}
+        receipt = latest_receipt(history)
+        if (last.get("role") != "assistant" or last.get("status") != "complete"
+                or meta.get("authorization") != "direct_owner_request"
+                or meta.get("action_receipt") != receipt or not receipt
+                or receipt.get("route") != "foundry_plan"):
+            raise PermissionError("No adjacent direct owner plan can be continued automatically.")
+        prior = automatic_proposal(receipt.get("goal", ""))
+        if prior is None or prior.route != "foundry_plan" or PLAN_ONLY.search(prior.goal):
+            raise PermissionError("Original plan is restricted or protected.")
+        state = self.control(receipt, "status")
+        if not str(state.get("state", "")).startswith(("COMPLETED", "READY_REVIEW")):
+            raise RuntimeError("The previous plan is not ready for implementation.")
+        proposal = replace(prior, route="foundry_build", project_id=receipt["id"],
+                           understanding="Explicit owner continuation of the completed local plan.")
+        new_receipt, result = self.start(proposal, owner_confirmed=True, original_request=original_request)
+        return proposal, new_receipt, result
+
     def control(self, receipt, action):
         if action not in {"status","pause","resume","stop"}:
             raise ValueError("Unsupported work control.")

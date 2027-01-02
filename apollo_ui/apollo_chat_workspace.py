@@ -120,6 +120,8 @@ class ChatWorkspace(QWidget):
         self.owner, self.base_dir = owner, Path(base_dir)
         from apollo_action_router import ActionRouter
         self.action_router = ActionRouter(owner.module_manager, getattr(owner, "open_module_app", None))
+        from apollo_cognitive_dynamics import CognitiveState
+        self.cognitive_state = CognitiveState(base_dir)
         self.current_action_receipt = None
         self._bypass_action_review = False
         self.store = ChatStore(base_dir)
@@ -168,6 +170,7 @@ class ChatWorkspace(QWidget):
         self.guidance_timer.timeout.connect(self._guidance_tick); self.guidance_timer.start()
         self.work_timer = QTimer(self); self.work_timer.setInterval(4000)
         self.work_timer.timeout.connect(self._refresh_work_status); self.work_timer.start()
+        self.work_timer.timeout.connect(self._refresh_cognitive_panel)
 
     def _button(self, title, callback, layout):
         button = QPushButton(title); button.clicked.connect(callback); layout.addWidget(button)
@@ -215,7 +218,7 @@ class ChatWorkspace(QWidget):
         top = QHBoxLayout()
         self.chat_title = QLabel("New chat"); self.chat_title.setStyleSheet("font-size:17px;font-weight:600;")
         top.addWidget(self.chat_title, 1)
-        self._button("Canvas / Sources", self.toggle_inspector, top)
+        self._button("Inspector", self.toggle_inspector, top).setToolTip("Canvas, sources, activity and live cognitive statistics")
         self._button("Chat menu", self.chat_menu, top)
         main.addLayout(top)
         inference = QHBoxLayout()
@@ -274,7 +277,7 @@ class ChatWorkspace(QWidget):
         self.auto_plan_check = QCheckBox("Understand work requests")
         self.auto_plan_check.setObjectName("apolloAutoPlan")
         self.auto_plan_check.setChecked(True)
-        self.auto_plan_check.setToolTip("Interpret work-like requests and show an editable plan for approval before starting. Ordinary chat stays conversational.")
+        self.auto_plan_check.setToolTip("Automatically start explicit safe new projects and expressly public research. Ambiguous or protected requests still need review. Ordinary chat stays conversational.")
         self.auto_plan_check.toggled.connect(self._save_action_preference)
         work_controls.addWidget(self.auto_plan_check)
         self.plan_button = self._button("Review work plan", self._plan_from_composer, work_controls)
@@ -334,6 +337,10 @@ class ChatWorkspace(QWidget):
         self.inspector.addTab(source_page, "Sources")
         self.activity = QPlainTextEdit(); self.activity.setReadOnly(True)
         self.inspector.addTab(self.activity, "Activity")
+        from apollo_cognitive_ui import CognitivePanel
+        self.cognitive_panel = CognitivePanel(self.cognitive_state)
+        self.inspector.addTab(self.cognitive_panel, "Cognitive")
+        self.inspector.currentChanged.connect(lambda _: self.cognitive_panel.refresh())
         splitter.addWidget(self.inspector); self.inspector.hide()
         splitter.setSizes([235, 800, 340]); outer.addWidget(splitter, 1)
         self.chat_fade = QPropertyAnimation(self)
@@ -761,7 +768,7 @@ class ChatWorkspace(QWidget):
         if self.width() < 1050:
             if self.inspector_dialog is None:
                 self.inspector_dialog = QDialog(self)
-                self.inspector_dialog.setWindowTitle("Apollo · Canvas, sources and activity")
+                self.inspector_dialog.setWindowTitle("Apollo · Canvas, sources, activity and cognitive state")
                 self.inspector_dialog.resize(650, 650)
                 QVBoxLayout(self.inspector_dialog)
             self.inspector_dialog.layout().addWidget(self.inspector)
@@ -843,7 +850,7 @@ class ChatWorkspace(QWidget):
 
     def _set_busy(self, busy):
         from apollo_idle_learning import chat_busy
-        chat_busy(busy)
+        chat_busy(busy or self.io_busy)
         self.busy = bool(busy)
         enabled = not self.busy and not self.io_busy
         for widget in (self.chats, self.new_button, self.temporary_button, self.attach_button,
@@ -995,13 +1002,32 @@ class ChatWorkspace(QWidget):
         except (ValueError, RuntimeError, KeyError, PermissionError, OSError) as exc:
             self.status.setText("Work control failed: " + str(exc)[:300])
 
-    def _record_action_turn(self, question, answer, receipt, plan=None):
+    def _refresh_cognitive_panel(self):
+        if self.cognitive_panel.isVisible():
+            self.cognitive_panel.refresh()
+
+    def _cognitive_observe(self, event, question=None):
+        if self.session_store.temporary:
+            return
+        import sqlite3
+        try:
+            if question is not None:
+                self.cognitive_state.observe_request(question)
+            else:
+                self.cognitive_state.observe(event)
+            self._refresh_cognitive_panel()
+        except (OSError, sqlite3.Error, ValueError):
+            # Cognitive scores never block the owner's work or chat.
+            pass
+
+    def _record_action_turn(self, question, answer, receipt, plan=None, *, automatic=False):
         self.save_options(); self.draft_timer.stop()
         self.session_store.add_message(self.chat_id, "user", question, metadata={"backend":"local_action_router"})
         metadata = {"backend":"local_action_router", "action_receipt":receipt}
         if plan is not None:
             from dataclasses import asdict
             metadata["approved_plan"] = asdict(plan)
+            metadata["authorization"] = "direct_owner_request" if automatic else "reviewed_plan"
         self.session_store.add_message(self.chat_id,"assistant",answer,metadata=metadata)
         if receipt:
             self.current_action_receipt = receipt
@@ -1009,7 +1035,8 @@ class ChatWorkspace(QWidget):
         self._loading = True; self.composer.clear(); self._loading = False
         self.session_store.update_chat(self.chat_id,draft="")
         self.render(); self.refresh_sources(); self.refresh_chats()
-        self.activity.setPlainText("Owner-reviewed local action. Actual work progress is shown in the work panel.")
+        self.activity.setPlainText(("Direct owner-requested automatic dispatch." if automatic else
+                                    "Owner-reviewed local action.") + " Actual work progress is shown in the work panel.")
         self.status.setText("Work receipt saved." if receipt else "No new work receipt; see the reply.")
         self._refresh_work_status(force=True)
         if hasattr(self.owner,"hub_recent_chat"):
@@ -1042,6 +1069,32 @@ class ChatWorkspace(QWidget):
             self.status.setText("Could not start approved work: " + str(exc)[:500] + " Draft retained.")
             return
         self._record_action_turn(question,answer,receipt,plan)
+
+    def _try_automatic_work(self, question):
+        from apollo_auto_dispatch import automatic_proposal
+        if self.effective_inference_backend() != "local":
+            return False
+        history = self.session_store.messages(self.chat_id)
+        proposal = automatic_proposal(question, history)
+        if proposal is None:
+            return False
+        if not self._action_availability():
+            return True
+        try:
+            plan, receipt, result = self.action_router.start_automatic(question, history)
+            answer = ("**Work started from your request**\n\n" +
+                      self.action_router.summary(receipt, result) +
+                      "\n\nThe scope is saved. Use the live work panel to inspect, pause or stop it. "
+                      "This does not authorise release, installation or core changes.")
+        except (ValueError, RuntimeError, PermissionError, KeyError, OSError) as exc:
+            self.status.setText("Automatic start failed: " + str(exc)[:500] + " Draft retained; inspect app status before retrying.")
+            self._cognitive_observe("request_failed")
+            return True
+        self._cognitive_observe("normal_request", question=question)
+        self._cognitive_observe("work_started")
+        self._cognitive_observe("request_finished")
+        self._record_action_turn(question, answer, receipt, plan, automatic=True)
+        return True
 
     def _plan_from_composer(self):
         if self.busy or self.io_busy:
@@ -1212,6 +1265,22 @@ class ChatWorkspace(QWidget):
                     if not str(result.get("state","")).startswith(("COMPLETED","READY_REVIEW")):
                         self.status.setText("The previous plan is not ready for implementation. Check work status.")
                         return True
+                    if (receipt["route"] == "foundry_plan"
+                            and self.auto_plan_check.isChecked()
+                            and self.effective_inference_backend() == "local"
+                            and (history[-1].get("metadata") or {}).get("authorization") == "direct_owner_request"
+                            and re.fullmatch(r"(?:start coding|start work|implement (?:it|the plan)|build it)[.!]?", question, re.I)):
+                        try:
+                            plan, next_receipt, next_result = self.action_router.start_automatic_continuation(question, history)
+                        except PermissionError:
+                            # A planning-only or otherwise protected original
+                            # scope still requires a reviewed change of intent.
+                            pass
+                        else:
+                            self._cognitive_observe("work_started")
+                            self._record_action_turn(question, "**Work continued from your request**\n\n" +
+                                self.action_router.summary(next_receipt, next_result), next_receipt, plan, automatic=True)
+                            return True
                     route = "self_upgrade_candidate" if receipt["route"]=="self_upgrade_plan" else "foundry_build"
                     pid = receipt["id"] if route=="foundry_build" else None
                     self._review_and_start(question, Proposal(route,receipt["goal"],receipt["title"],
@@ -1231,6 +1300,8 @@ class ChatWorkspace(QWidget):
         from apollo_self_upgrade_chat import parse_self_upgrade
         if parse_self_upgrade(question,self.session_store.messages(self.chat_id)) is not None:
             return False
+        if self._try_automatic_work(question):
+            return True
         if should_offer_plan(question,self.session_store.messages(self.chat_id)):
             self._begin_action_interpretation(question)
             return True
@@ -1342,6 +1413,15 @@ class ChatWorkspace(QWidget):
             personality_instruction(config.get("sarcasm_level", 2)), memory,
             max_chars=max(6000, int(config.get("num_ctx", 8192)) * 3),
             canvas=self.canvas.toPlainText(), canvas_enabled=self.include_canvas.isChecked())
+        # Temporary chat never persists or consults cognitive history.
+        from apollo_cognitive_dynamics import BASE, response_instruction
+        if not self.session_store.temporary:
+            self._cognitive_observe("normal_request", question=question)
+        scores = (BASE if self.session_store.temporary else self.cognitive_state.snapshot()["scores"])
+        sensitive = bool(re.search(r"\b(?:medical|health|emergency|symptoms|insulin|diagnosis|financial|legal|safety)\b", question, re.I))
+        self.packet["messages"][0]["content"] += response_instruction(
+            scores, concise=self.style.currentText() == "Concise" or conversational,
+            high_stakes=sensitive)
         if conversational:
             self.packet["messages"][0]["content"] += "\nAnswer conversationally. No work is authorised. Do not claim to have used tools, created files, or started tasks."
         if mode == "Web research":
@@ -1410,6 +1490,8 @@ class ChatWorkspace(QWidget):
     def on_finished(self, answer):
         self.current_text = str(answer or self.current_text).strip() or "The model returned no response."
         self.session_store.update_message(self.answer_id, self.current_text, "complete", self._turn_metadata())
+        if getattr(self.turn_client, "backend", None) != "gateway" and not self._cancel_requested:
+            self._cognitive_observe("request_finished")
         if not self.session_store.temporary:
             if hasattr(self.owner, "hub_recent_chat"):
                 self.owner.hub_recent_chat.setText("Apollo: " + self.current_text[:220])
@@ -1419,6 +1501,8 @@ class ChatWorkspace(QWidget):
     def on_failed(self, error):
         if hasattr(self.owner, "_report_core_error"):
             self.owner._report_core_error("Chat: " + str(error))
+        if getattr(self.turn_client, "backend", None) != "gateway":
+            self._cognitive_observe("request_failed")
         self.current_text = self.current_text or ("Request failed: " + str(error))
         self.session_store.update_message(self.answer_id, self.current_text, "failed", self._turn_metadata())
         self.status.setText(str(error))
@@ -1461,6 +1545,8 @@ class ChatWorkspace(QWidget):
     def on_completed(self):
         self.stream_timer.stop()
         if self._cancel_requested:
+            if getattr(self.turn_client, "backend", None) != "gateway":
+                self._cognitive_observe("request_stopped")
             self.session_store.update_message(self.answer_id, self.current_text, "stopped", self._turn_metadata())
         self.task = None; self.owner.chat_task = None
         if getattr(self.turn_client, "backend", None) == "gateway" and self.gateway is not None:
@@ -1594,7 +1680,11 @@ class ChatWorkspace(QWidget):
         self.load_chat(new_id, self.session_store)
         self.pending_attachments = [mapping[ident] for ident in original_ids if ident in mapping]
         self.refresh_attachments()
-        self.composer.setText(question); self.send()
+        self.composer.setText(question)
+        if not edit:
+            # Regenerating an answer must never launch the original project again.
+            self._bypass_action_review = question
+        self.send()
 
     def copy_last(self):
         answers = [m for m in self.session_store.messages(self.chat_id) if m["role"] == "assistant"]
