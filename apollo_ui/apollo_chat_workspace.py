@@ -1327,7 +1327,8 @@ class ChatWorkspace(QWidget):
         self.session_store.add_message(self.chat_id, "user", question, metadata=metadata)
         self.pending_attachments = []; self.refresh_attachments()
         memory = None
-        if chat["memory"] and not self.session_store.temporary:
+        from apollo_conversation_reasoning import owner_history_review
+        if chat["memory"] and not self.session_store.temporary and not owner_history_review(question):
             record = self.owner.module_manager.get_module("memory_bank")
             if record and record.get("enabled"):
                 try:

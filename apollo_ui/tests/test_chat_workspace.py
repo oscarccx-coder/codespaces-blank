@@ -388,6 +388,34 @@ class WorkspaceQtTests(unittest.TestCase):
         self.assertIn("No work is authorised", json.dumps(FakeClient.requests[-1]))
         self.assertIsNone(self.view.current_action_receipt)
 
+    def test_owner_only_recall_bypasses_tools_and_excludes_assistant_guesses(self):
+        question = ("Review my previous messages only, ignoring your own previous answers. "
+                    "List the equipment I already own, my maximum budget and objective. "
+                    "Do not make recommendations yet.")
+        self.view.session_store.add_message(self.view.chat_id, "user",
+            "I have a Raspberry Pi and salvaged motors. My budget is £30.")
+        self.view.session_store.add_message(self.view.chat_id, "assistant",
+            "WRONG GUESS: buy another Raspberry Pi for £40.")
+        self.view.tools_check.setChecked(True)
+        self.view.auto_plan_check.setChecked(True)
+        self.view.mode.setCurrentText("Coding")
+        self.view.composer.setText(question)
+        with patch("apollo_action_review.review_action") as review, \
+             patch.object(self.view.action_router, "start") as start, \
+             patch.object(self.view, "_send_self_upgrade") as upgrade:
+            self.view.send()
+            self.pump()
+            review.assert_not_called()
+            start.assert_not_called()
+            upgrade.assert_not_called()
+        self.assertTrue(FakeClient.requests)
+        packet = json.dumps(FakeClient.requests[-1],ensure_ascii=False)
+        self.assertIn("£30",packet)
+        self.assertIn("salvaged motors",packet)
+        self.assertNotIn("WRONG GUESS",packet)
+        self.assertNotIn("£40",packet)
+        self.assertIsNone(self.view.current_action_receipt)
+
     def test_model_chat_decision_overrides_keyword_fallback(self):
         self.view.tools_check.setChecked(True)
         self.view.auto_plan_check.setChecked(True)

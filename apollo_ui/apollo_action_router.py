@@ -175,13 +175,17 @@ _ADVICE_QUESTION = re.compile(
     r"\b(?:what\s+(?:would|should)\s+(?:you|we|i)\b|"
     r"what\s+can\s+you\s+deduce\b|what\s+do\s+you\s+think\b|"
     r"how\s+(?:would|should)\s+(?:you|we|i)\b|"
-    r"can\s+i\s+(?:complete|finish|afford|build|make)\b)",
+    r"can\s+i\s+(?:complete|finish|afford|build|make)\b|"
+    r"which\s+[^?;.]{1,80}\s+should\s+(?:you|we|i)\b)",
     re.I,
 )
 
 def conversation_only_reason(question):
     """Conservative owner-text veto, independent of model or stale chat state."""
     text = str(question or "").strip()
+    from apollo_conversation_reasoning import conversation_review
+    if conversation_review(text):
+        return "Owner requested conversation recall or answer verification, not execution."
     if _NO_DISPATCH.search(text) or re.search(
         r"\b(?:do not|don['’]t|never)\s+(?:start|begin|proceed|execute)\s*(?:yet|anything)?[.!?]*\s*$",
         text, re.I,

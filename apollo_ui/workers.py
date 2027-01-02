@@ -1154,58 +1154,41 @@ class ChatTask(QRunnable):
         )[0]
 
     def _recent_project_name(self):
-        """Return the best current real project across chat history and restarts."""
-        current_text = self._last_user_text()
-        projects = self._workspace_projects()
+        """Compatibility helper: resolve only named or adjacent scoped projects."""
+        current = str(self.owner_text if getattr(self, "owner_text", None) is not None else self._last_user_text())
+        return self._project_update_target(current, self._workspace_projects())
 
-        # A real project named in this exact request wins.
-        mentioned = self._project_name_mentioned(
-            current_text,
-            projects,
-        )
-        if mentioned:
-            return mentioned
-
-        # Current running-chat context.
-        for message in reversed(self.messages[-14:]):
-            if str(message.get("role", "")).lower() != "assistant":
-                continue
-            name = self._project_name_from_message(
-                message.get("content", "")
-            )
-            if name:
-                return name
-
-        for message in reversed(self.messages[-14:]):
-            if str(message.get("role", "")).lower() != "user":
-                continue
-            name = self._project_name_from_message(
-                message.get("content", "")
-            )
-            if name:
-                return name
-
-        # Survives restart/patch installation.
-        active = self._persistent_active_project()
-        if active:
-            return active
-
-        # Safe last resort when only one project actually exists.
-        if len(projects) == 1:
-            return projects[0]
-
-        return ""
+    @staticmethod
+    def _project_edit_intent(text):
+        """Positive, current-owner edit command; negated verbs and prose do not count."""
+        from apollo_action_router import conversation_only_reason
+        lower = " ".join(str(text or "").lower().split())
+        if not lower or conversation_only_reason(lower):
+            return False
+        # Legacy tool modes can wrap the real user request. Never interpret the
+        # wrapper itself as authorization.
+        wrapper = re.match(r"^(?:coding workspace|apollo workshop|self[- ]improvement workshop) request:\s*(.*)$", lower)
+        if wrapper:
+            lower = wrapper[1]
+            if conversation_only_reason(lower):
+                return False
+        if re.match(r"^(?:please\s+)?(?:do not|don['’]t|never|not yet)\b", lower):
+            return False
+        if re.search(r"\b(?:new project|project\s+(?:called|named))\b", lower):
+            return False
+        return bool(re.match(
+            r"^(?:(?:please|now|then|also|and)[, ]+)*"
+            r"(?:(?:can|could|would|will) you\s+|i (?:want|need) you to\s+)?"
+            r"(?:add|change|update|modify|fix|remove|delete|rename|refactor|improve|extend|"
+            r"replace|support|make|include|implement|correct|adjust)\b", lower
+        ))
 
     @staticmethod
     def _looks_like_project_edit_followup(text):
-        """Recognise a coding edit request that relies on the active project context."""
+        """Recognise an explicit code edit, never a substring inside ordinary prose."""
         lower = " ".join(str(text or "").lower().split())
-        if not lower:
+        if not ChatTask._project_edit_intent(lower):
             return False
-
-        if "new project" in lower or re.search(r"\bproject\s+(?:called|named)\s+", lower):
-            return False
-
         excluded = (
             "to-do", "todo", "remind", "memory bank", "remember that",
             "learn from pile", "the pile", "apollo module", "apollo modual",
@@ -1213,26 +1196,57 @@ class ChatTask(QRunnable):
         )
         if any(term in lower for term in excluded):
             return False
-
-        edit_action = bool(re.search(
-            r"\b(add|change|update|modify|fix|remove|delete|rename|refactor|improve|extend|replace|support|make|also|include|implement|correct|adjust)\b",
-            lower,
-        ))
-        if not edit_action:
-            return False
-
-        coding_signal = any(term in lower for term in (
+        coding_terms = (
             "calculator", "calculate", "function", "class", "method", "python",
             "code", "file", "script", "input", "output", "validation", "test",
             "error", "exception", "ui", "button", "menu", "api", "database",
             "velocity", "mass", "radius", "force", "gravity", "formula",
             "readme", "config", "module import", "entrypoint",
-        ))
-        continuation_signal = lower.startswith((
-            "add ", "also ", "and ", "change ", "update ", "make it ",
-            "fix ", "now ", "then ", "what about ", "same ",
-        ))
-        return bool(coding_signal or continuation_signal)
+            "project", "application", "app", "workspace", "interface",
+        )
+        coding_signal = any(re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", lower)
+                            for term in coding_terms)
+        reference = bool(re.search(r"\b(?:make it|fix it|update it|change it|modify it|adjust it|improve it)\b", lower))
+        return coding_signal or reference
+
+    def _adjacent_project_turn(self):
+        """Nearest previous user turn and its following assistant messages, same chat only."""
+        user_indices = [i for i, m in enumerate(self.messages)
+                        if str(m.get("role", "")).lower() == "user"]
+        if len(user_indices) < 2:
+            return "", []
+        start, end = user_indices[-2:]
+        previous = str(self.messages[start].get("content") or "").strip()
+        replies = [str(m.get("content") or "") for m in self.messages[start+1:end]
+                   if str(m.get("role", "")).lower() == "assistant"]
+        return previous, replies
+
+    def _project_update_target(self, text, projects):
+        """A previous active-project pointer is not authority for unrelated work."""
+        matches = [p for p in projects if self._project_name_mentioned(text, [p])]
+        if matches:
+            return matches[0] if len(matches) == 1 else ""
+        if re.search(r"\b(?:current|active) (?:workspace )?project\b", text, re.I):
+            active = self._persistent_active_project()
+            return active if active in projects else ""
+        previous, replies = self._adjacent_project_turn()
+        # Only resolve an implicit edit against the immediately preceding owner
+        # conversation topic; unrelated turns break the chain.
+        if not previous:
+            return ""
+        from apollo_action_router import conversation_only_reason
+        if conversation_only_reason(previous):
+            return ""
+        if not (self._project_edit_intent(previous) or self._looks_like_real_file_build_request(previous)):
+            return ""
+        named = self._project_name_mentioned(previous, projects)
+        if named:
+            return named
+        for reply in reversed(replies):
+            project = self._project_name_from_message(reply)
+            if project and project in projects:
+                return project
+        return ""
 
     @staticmethod
     def _is_retry_phrase(text):
@@ -1298,35 +1312,32 @@ class ChatTask(QRunnable):
         return current
 
     def _explicit_project_update(self):
-        """Return project/request when this turn edits the recent real Workspace project."""
-        text = self._resolved_user_request().strip()
-        if not text or self._looks_like_module_build_request(text):
+        """Resolve only an explicit edit and an unambiguous real project target."""
+        current = str(self.owner_text if getattr(self, "owner_text", None) is not None else self._last_user_text()).strip()
+        from apollo_action_router import conversation_only_reason
+        if not current or conversation_only_reason(current):
             return None
-
+        # Explicit retries can reuse the adjacent *same-chat* task, never the
+        # global previous-request memory or an unrelated active project.
+        text = current
+        if self._is_retry_phrase(current):
+            text, _ = self._adjacent_project_turn()
+            if not text:
+                return None
+        if not self._project_edit_intent(text) or self._looks_like_module_build_request(text):
+            return None
         if self._looks_like_real_file_build_request(text):
             if re.search(r"(?i)\b(?:new project|project\s+(?:called|named))\b", text):
                 return None
-
-        project = self._recent_project_name()
+        projects = self._workspace_projects()
+        if not projects:
+            return None
+        explicit = self._project_name_mentioned(text, projects)
+        if not explicit and not self._looks_like_project_edit_followup(text):
+            return None
+        project = self._project_update_target(text, projects)
         if not project:
             return None
-
-        projects = self._workspace_projects()
-        explicitly_named = bool(
-            self._project_name_mentioned(
-                text,
-                projects,
-            )
-        )
-        edit_verb = bool(re.search(
-            r"\b(add|change|update|modify|fix|remove|delete|rename|refactor|improve|extend|replace|support|make|include|implement|correct|adjust)\b",
-            text.lower(),
-        ))
-
-        if not self._looks_like_project_edit_followup(text):
-            if not (explicitly_named and edit_verb):
-                return None
-
         return {"project": project, "request": text}
 
     def _project_source_snapshot(self, project, max_files=24, max_chars=90000):
@@ -1394,7 +1405,9 @@ class ChatTask(QRunnable):
     def _explicit_file_request_body(self):
         """Return a concrete real-file/project request from Chat or Workshop."""
         text = self._resolved_user_request().strip()
-        if not text:
+        from apollo_action_router import conversation_only_reason
+        owner_request = self.owner_text if getattr(self, "owner_text", None) is not None else self._last_user_text()
+        if not text or conversation_only_reason(owner_request) or conversation_only_reason(text):
             return ""
 
         upper = text.upper()
@@ -1453,23 +1466,17 @@ class ChatTask(QRunnable):
 
     @staticmethod
     def _looks_like_project_to_module_request(text):
+        from apollo_action_router import conversation_only_reason
         lower = " ".join(str(text or "").lower().split())
-        if not lower:
+        if not lower or conversation_only_reason(lower):
             return False
-        has_module = any(term in lower for term in (
-            "module", "modual", "plugin", "plug-in",
+        return bool(re.match(
+            r"^(?:(?:please|now|then|also|and)[, ]+)*"
+            r"(?:(?:can|could|would|will) you\s+|i (?:want|need) you to\s+)?"
+            r"(?:turn|convert|wrap|package|transform|change|make)\b.*"
+            r"\b(?:into|to|as|an?)\b.*\b(?:module|modual|plugin|plug-in)\b",
+            lower
         ))
-        if not has_module:
-            return False
-        conversion = bool(re.search(
-            r"\b(turn|convert|wrap|package|transform|change)\b.*\b(?:into|to|as)\b.*\b(module|modual|plugin|plug-in)\b",
-            lower,
-        ))
-        current_object = any(term in lower for term in (
-            "turn it", "convert it", "wrap it", "package it", "this project",
-            "current project", "existing project", "the project", "gravitylab",
-        ))
-        return bool(conversion or current_object)
 
     def _project_module_authoring_context(self, request):
         """Attach the real active Workspace project source to a conversion request."""
@@ -1483,7 +1490,7 @@ class ChatTask(QRunnable):
                 "ui_required": self._module_ui_requested(request),
             }
 
-        project = self._recent_project_name()
+        project = self._project_update_target(request, self._workspace_projects())
         if not project:
             return {
                 "is_conversion": True,
@@ -1492,7 +1499,7 @@ class ChatTask(QRunnable):
                 "preferred_module_id": "",
                 "preferred_name": "",
                 "ui_required": True,
-                "error": "No active Workspace project could be resolved.",
+                "error": "No unambiguous Workspace project. Name it or explicitly select the active project.",
             }
 
         try:
@@ -1557,7 +1564,9 @@ class ChatTask(QRunnable):
         the model only the real Module Factory creation tool.
         """
         text = self._resolved_user_request().strip()
-        if not text:
+        from apollo_action_router import conversation_only_reason
+        owner_request = self.owner_text if getattr(self, "owner_text", None) is not None else self._last_user_text()
+        if not text or conversation_only_reason(owner_request) or conversation_only_reason(text):
             return ""
 
         upper = text.upper()
@@ -2601,6 +2610,10 @@ class ChatTask(QRunnable):
         # questions later in the same conversation.
         text = self._resolved_user_request()
         lower = text.lower()
+        from apollo_action_router import conversation_only_reason
+        owner_request = self.owner_text if getattr(self, "owner_text", None) is not None else self._last_user_text()
+        if conversation_only_reason(owner_request):
+            return []
 
         # Explicit Pile requests should never expose unrelated tools such as
         # self_awareness. V6.6.7 allowed Qwen to panic after a timeout and start
@@ -3038,11 +3051,15 @@ class ChatTask(QRunnable):
     def _run_with_modules(self):
         if self._cancelled:
             return ""
+        from apollo_action_router import conversation_only_reason
+        owner_request = self.owner_text if getattr(self, "owner_text", None) is not None else self._last_user_text()
+        if conversation_only_reason(owner_request):
+            return self._normal_stream(self.messages)
         # Only the newest real user message can authorise a learning mission.
         # The model cannot start research by emitting tool JSON or pretending
         # to have permission. Chat and apps share the same persistent service.
         from apollo_learning_mission_chat import handle_command, parse_owner_command
-        owner_text = self.owner_text if self.owner_text is not None else self._last_user_text()
+        owner_text = self.owner_text if getattr(self, "owner_text", None) is not None else self._last_user_text()
         from apollo_workflow_chat import parse_workflow_command, handle_workflow_command
         if parse_workflow_command(owner_text) is not None:
             record = self.module_manager.get_module('workflow_intelligence') if self.module_manager else None
@@ -3080,6 +3097,15 @@ class ChatTask(QRunnable):
         direct_project_update = self._run_explicit_project_update()
         if direct_project_update is not None:
             return direct_project_update
+
+        # Do not expose File Builder through the generic tool loop after an
+        # unresolved existing-project edit, even in manually selected Coding mode.
+        if (self._looks_like_project_edit_followup(owner_request)
+                and not self._looks_like_real_file_build_request(owner_request)
+                and not self._looks_like_module_build_request(owner_request)):
+            return self._normal_stream(self.messages + [{"role":"system", "content":
+                "No unambiguous existing Workspace project was selected. Do not claim to modify "
+                "files. Explain the change conversationally or ask the owner to name the project."}])
 
         direct_project = self._run_explicit_file_build()
         if direct_project is not None:

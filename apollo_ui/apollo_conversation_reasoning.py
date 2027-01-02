@@ -11,7 +11,86 @@ NETWORK_LOCAL = re.compile(r"\b(?:offline(?: only)?|no (?:web|internet|network)|
 NETWORK_ONLINE = re.compile(r"\b(?:online only|must (?:use|access) (?:the )?(?:web|internet)|requires? (?:the )?(?:internet|web))\b", re.I)
 PLAN_ONLY = re.compile(r"\b(?:plan only|just plan|only plan|do not (?:code|implement|build|change)|don't (?:code|implement|build|change)|no (?:coding|code changes)|not yet)\b", re.I)
 
-def owner_turns(messages, public_only=False):
+# These are read-only requests about the conversation, not an instruction to
+# modify software or replay an old project task.
+_OWNER_ONLY_REVIEW = re.compile(
+    r"\b(?:my (?:previous|earlier|past|original) (?:messages|statements|requests)(?:\s+only)?|"
+    r"my own (?:messages|words)|only (?:what|the information) i (?:said|provided|told you)|"
+    r"(?:ignore|ignoring|exclude|excluding) your (?:own )?(?:previous|earlier|past) (?:answers|responses|messages))\b",
+    re.I,
+)
+_REVIEW_VERB = re.compile(r"\b(?:review|recall|list|summari[sz]e|extract|identify|remember|what did|what have|what do)\b", re.I)
+_CONVERSATION_REVIEW = re.compile(
+    r"\b(?:review (?:everything we(?:'ve| have) discussed|our conversation|(?:my|your|the) (?:previous|earlier) (?:messages|responses?|answers?))|"
+    r"(?:check|verify|recheck) your (?:previous |earlier )?(?:calculations|answer|response)|"
+    r"what (?:have|did) (?:i|we) (?:already )?(?:said|discussed|agreed|told you)|"
+    r"(?:list|recall) (?:the )?(?:equipment|components|parts|information|facts) i (?:already )?(?:own|have|provided))\b",
+    re.I,
+)
+
+def owner_history_review(question):
+    text = str(question or "")
+    return bool(_OWNER_ONLY_REVIEW.search(text) and _REVIEW_VERB.search(text))
+
+
+def conversation_review(question):
+    """Return true for recall and answer-audit requests, not code review tasks."""
+    text = str(question or "").strip()
+    return (owner_history_review(text) or bool(_CONVERSATION_REVIEW.search(text)) or
+            bool(re.match(r"^(?:please\s+)?(?:make (?:some |a few )?(?:recommendations|suggestions)|improve my understanding)\b", text, re.I)))
+
+
+def working_memory_packet(question, messages, budget=2300):
+    """Verbatim, bounded same-chat owner evidence; never promote guesses to facts.
+
+    The stored conversation is the source of truth; this is a transient
+    working-memory view. Labels identify wording, not verified external facts.
+    """
+    if budget <= 0:
+        return ""
+    rows = []
+    for ident, content in owner_turns(messages, limit=60):
+        # Keep each statement with its original speaker/source. Prior assistant
+        # prose is never used as evidence of inventory, budgets or constraints.
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", content):
+            wording = sentence.strip()
+            if len(wording) < 8:
+                continue
+            labels = []
+            if re.search(r"\b(?:budget|maximum|afford|spend|cost limit)\b|[£$€]\s*\d", wording, re.I):
+                labels.append("budget")
+            if re.search(r"\b(?:i (?:have|own|already|possess)|we (?:have|own|already)|(?:using|salvaged|available)\b)", wording, re.I):
+                labels.append("resources")
+            if CONSTRAINT.search(wording):
+                labels.append("constraint")
+            if GOAL.search(wording) or re.search(r"\b(?:objective|target|eventually|i am considering)\b", wording, re.I):
+                labels.append("goal")
+            if CORRECTION.search(wording):
+                labels.append("correction")
+            rows.append({"message_id":ident, "kind":",".join(labels) or "owner wording",
+                         "quote":wording[:550]})
+    chosen = []
+    # Keep important owner statements ahead of model prose or generic chat
+    # requests. Prefer recent wording when evidence is too large to include.
+    ranked = sorted(range(len(rows)), key=lambda i: (
+        rows[i]["kind"] != "owner wording", i), reverse=True)
+    first = []
+    # Reserve a chance for each key evidence category so a long run of
+    # goal-related chatter does not crowd out the latest budget/resources.
+    for kind in ("constraint", "budget", "resources", "correction", "goal"):
+        match = next((i for i in ranked if kind in rows[i]["kind"].split(",")), None)
+        if match is not None and match not in first:
+            first.append(match)
+    order = first + [i for i in ranked if i not in first]
+    for i in order:
+        line = json.dumps(rows[i], ensure_ascii=False)
+        if len(line) + 1 <= budget:
+            chosen.append((i,line))
+            budget -= len(line) + 1
+    return "\n".join(line for _, line in sorted(chosen))
+
+
+def owner_turns(messages, public_only=False, *, limit=18):
     result = []
     for m in messages:
         meta = m.get("metadata") or {}
@@ -23,7 +102,7 @@ def owner_turns(messages, public_only=False):
         if not content or any(x in content for x in ('```', '"""', '“', '”')) or content.startswith(('"', '>', "'")):
             continue
         result.append((m.get("id"), content[:1000]))
-    return result[-18:]
+    return result[-limit:] if limit > 0 else []
 
 def followup_topic(question, messages, public_only=False):
     """Return nearest substantive owner topic plus intervening constraints."""
