@@ -1,5 +1,5 @@
 """Cognitive state, direct-owner dispatch and Odyssey integration; no live network."""
-from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 import tempfile
 import unittest
@@ -63,7 +63,7 @@ class CognitiveTests(unittest.TestCase):
         for _ in range(HISTORY_LIMIT + 4):
             self.state.observe("simple_request")
         import sqlite3
-        with sqlite3.connect(self.state.path) as db:
+        with closing(sqlite3.connect(self.state.path)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM cognitive_events").fetchone()[0], HISTORY_LIMIT)
         self.assertEqual(len(self.state.snapshot()["history"]), 12)
 
@@ -188,25 +188,25 @@ class AutomaticDispatchTests(unittest.TestCase):
 
 class OdysseyCognitiveTests(unittest.TestCase):
     def test_high_curiosity_alters_only_authorised_research_focus(self):
-        with tempfile.TemporaryDirectory() as root:
-            state = CognitiveState(root)
-            for _ in range(3):
-                state.observe_request("hello")
-            calls = []
-            def research(query, filename, limit):
-                calls.append(query)
-                return fake_web(query, filename, limit)
-            service = MissionService(root, executor=research, auto_thread=False)
-            self.addCleanup(service.store.close)
-            with patch("apollo_idle_learning.idle_ready", return_value=True), \
-                 patch("apollo_idle_learning.foreground_busy", return_value=False):
-                self.assertIsNone(service.tick())
-                self.assertEqual(calls, [])
-                service.store.odyssey_control("enable", owner_confirmed=True, web_allowed=True)
-                result = service.tick()
-                self.assertEqual(result["state"], "COMPLETED")
-                self.assertIn("Vision", result["title"])
-                self.assertIn("open research questions", calls[0])
-                self.assertEqual(service.store.odyssey_status()["daily_attempts"], 1)
-                self.assertEqual(state.snapshot()["history"][0]["event"], "research_saved")
-                self.assertIsNone(service.tick())
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        state = CognitiveState(root)
+        for _ in range(3):
+            state.observe_request("hello")
+        calls = []
+        def research(query, filename, limit):
+            calls.append(query)
+            return fake_web(query, filename, limit)
+        service = MissionService(root, executor=research, auto_thread=False)
+        self.addCleanup(service.store.close)
+        with patch("apollo_idle_learning.idle_ready", return_value=True), \
+             patch("apollo_idle_learning.foreground_busy", return_value=False):
+            self.assertIsNone(service.tick())
+            self.assertEqual(calls, [])
+            service.store.odyssey_control("enable", owner_confirmed=True, web_allowed=True)
+            result = service.tick()
+            self.assertEqual(result["state"], "COMPLETED")
+            self.assertIn("Vision", result["title"])
+            self.assertIn("open research questions", calls[0])
+            self.assertEqual(service.store.odyssey_status()["daily_attempts"], 1)
+            self.assertEqual(state.snapshot()["history"][0]["event"], "research_saved")
+            self.assertIsNone(service.tick())
